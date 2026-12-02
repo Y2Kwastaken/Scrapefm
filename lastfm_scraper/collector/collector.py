@@ -19,10 +19,13 @@ is recorded, the checkpoint kept, and nothing is retried until someone resumes i
 from __future__ import annotations
 
 import logging
+import re
 import threading
+import time
 import traceback
 from collections.abc import Callable
 from datetime import date, datetime, timezone, tzinfo
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
@@ -34,6 +37,7 @@ from lastfm_scraper.config import Settings, get_settings
 from lastfm_scraper.db import ChartSnapshot, CollectionEvent, CollectionRun, User, utcnow
 from lastfm_scraper.ingest import Ingestor
 from lastfm_scraper.scraper.parsers import (
+    ParseError,
     ReportUnavailable,
     parse_library,
     parse_listening_report,
@@ -96,7 +100,35 @@ class RunContext:
         log.info("[run %s] %s: GET %s", self.run.id, self.step, page_url)
         html = self._fetch_with_retries(page_url)
         self.run.pages_fetched += 1
-        return parser(html, **parser_kwargs)
+        try:
+            return parser(html, **parser_kwargs)
+        except ReportUnavailable:
+            raise
+        except ParseError as exc:
+            # Usually a one-off bad load (seen once in ~50 library pages); the same URL parsed
+            # fine moments later. Keep the bad HTML for diagnosis and load the page once more.
+            dump = self._dump_unparsed(page_url, html)
+            log.warning("[run %s] unparseable page (%s); loading it once more", self.run.id, exc)
+            self.event("parse_retry", f"{exc} — loading the page once more", level="warning", url=page_url,
+                       data={"dump": str(dump) if dump else None})
+            self.s.commit()
+            self.c.check_stop()
+            html = self._fetch_with_retries(page_url)
+            self.run.pages_fetched += 1
+            return parser(html, **parser_kwargs)
+
+    def _dump_unparsed(self, page_url: str, html: str) -> Path | None:
+        directory = self.c.settings.debug_dump_dir
+        if directory is None:
+            return None
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            path = directory / f"{int(time.time())}-unparsed-{re.sub(r'[^A-Za-z0-9]+', '_', page_url)[:120]}.html"
+            path.write_text(html, encoding="utf-8")
+            return path
+        except OSError:
+            log.exception("could not save the unparseable page")
+            return None
 
     def _fetch_with_retries(self, page_url: str) -> str:
         """Retry transient failures (browser crash, network) with backoff. Access challenges

@@ -175,8 +175,22 @@ def test_page_budget_pauses_run(session_factory, site, settings):
     assert len(site.requests) == 2
 
 
+def test_one_off_unparseable_page_is_loaded_again_and_saved(session_factory, site, settings, tmp_path):
+    site.broken_at.add(2)     # a single bad load, as seen once on a live Y2K_Ends run
+    cfg = settings.model_copy(update={"debug_dump_dir": tmp_path / "debug"})
+    run_id, status = run_to_end(session_factory, site, cfg)
+    assert status == "completed"
+    assert site.requests[1] == site.requests[2]          # same URL, loaded once more
+    with session_factory() as s:
+        assert n(s, Scrobble) == 23
+        ev = s.scalar(select(CollectionEvent).where(CollectionEvent.kind == "parse_retry"))
+        assert ev.level == "warning" and ev.url == site.requests[1]
+    dumps = list((tmp_path / "debug").glob("*-unparsed-*.html"))
+    assert len(dumps) == 1 and "Something unexpected" in dumps[0].read_text()
+
+
 def test_unparseable_page_fails_run_but_it_can_resume(session_factory, site, settings):
-    site.broken_at.add(1)
+    site.broken_at.update({1, 2})   # still broken when loaded again
     c = collector(session_factory, site, settings)
     run_id = c.create_run("alice", "full")
     assert c.run(run_id) == "failed"

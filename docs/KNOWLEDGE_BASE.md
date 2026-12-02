@@ -15,8 +15,9 @@ scraping the website with a headless browser, stores it in **SQLite**, and serve
 * Owner: a single user, running it on their own Linux desktop (Fedora 44, GNOME Wayland,
   NVIDIA RTX 3060). Localhost use; no deployment target.
 * Primary profile: `emc298`. Second test profile: `Y2K_Ends` (≈ 187k scrobbles, no Pro).
-* Version **0.3.0**, signed commit `11fdd10`. A follow-up fix (Pro-locked reports) is staged.
-* Size: ~5.4k lines of app code, ~2.4k lines of tests (179 tests, all offline), 10 runtime deps.
+* Version **0.3.0** (signed `11fdd10`), then `60e9006` (Pro-locked reports, this file). A parse-retry
+  fix and updates to this file are staged on top.
+* Size: ~5.4k lines of app code, ~2.4k lines of tests (180 tests, all offline), 10 runtime deps.
 
 ## 2. Non-negotiable rules (hand these to every agent)
 
@@ -164,6 +165,32 @@ loved_removed, report_unavailable, info.
   available for Y2K_Ends. Handled as `ReportUnavailable` → `report_unavailable` event.
 * Scale: Y2K_Ends ≈ 3,750 library pages → **about a day** for a full history at polite pace.
 
+## 6a. The scraper account, and where the collector can run
+
+* **Only collection uses the account.** API and any website read SQLite only; if the account
+  is logged out, banned or in CAPTCHA cooldown, the site keeps serving stored data — only
+  freshness stops. Stored data never depends on the viewer: the viewer-specific love flag
+  is parsed but not stored; loved tracks come from the profile's own `/loved` page.
+* **Login is optional.** All collected pages are public; the browser logs in only when `.env`
+  has credentials. Whether login lowers the CAPTCHA rate was never measured (candidate
+  experiment: short, capped logged-out run).
+* Pro-locked reports depend on the *profile owner's* Pro status, not the scraper account.
+* Risks: Last.fm's terms very likely prohibit automated scraping → enforcement hits the scraper
+  account and the IP (keep it a throwaway account, never the user's own). One account + one
+  IP + one machine = single point of failure; session expiry with a CAPTCHA on `/login` pauses
+  collection until `manual-login`.
+* **Website rules:** public pages read-only; collection control only behind the token or
+  localhost; no visitor-entered usernames (curated profile list); show data freshness, run
+  state and cooldown so a stalled collector looks like old data, not a broken site.
+* **The collector is not tied to this desktop**, it needs: Chrome/Chromium + chromedriver
+  (x86-64 Linux is easiest; ARM boards are awkward), ideally a real GPU (without it WebGL is
+  software-rendered → more CAPTCHAs, still works), a **residential IP** (datacenter/VPS IPs
+  are likely challenged far more by Fastly — inference, not measured), the Chrome profile
+  dir (login cookie; re-login or `manual-login` on a new machine), and the same SQLite file
+  as the API (SQLite is single-host: run API + collector together, or ship the DB file to
+  wherever the site is served). Realistic options: this desktop, or an always-on x86 mini-PC
+  at home. A cloud VPS is the weakest option.
+
 ## 7. Dev environment & workflow
 
 * Python **3.14 (system)** venv in `.venv`. `/usr/local` Python 3.12 lacks `_sqlite3` — never
@@ -183,7 +210,7 @@ loved_removed, report_unavailable, info.
 ## 8. Definition of done (verification checklist)
 
 Every change an agent hands back should report:
-1. `pytest -q` — all pass (currently 179).
+1. `pytest -q` — all pass (currently 180).
 2. `lastfm-scrape audit` on `data/lastfm.db` — all ok (11/11).
 3. If API code changed: OpenAPI diff (`create_app().openapi()` before/after) shows only
    intended changes. **Do this against a temp DB** (see §9, trap 1).
@@ -203,8 +230,13 @@ Every change an agent hands back should report:
    logged. Don't start `serve` or instantiate the app against the real DB during a CLI
    `collect`. Proper fix (not done): liveness check, e.g. skip runs whose `updated_at` is
    recent, or a process lock.
-2. Starlette deprecation warning in tests (`httpx` → `httpx2` for TestClient); harmless for now.
-3. Name shadowing: parser modules import a helper called `text`; don't name locals `text`.
+2. **One-off bad page loads** happen (≈ 1 in 50 library pages on a live Y2K_Ends run: the
+   page didn't parse, the same URL was fine moments later). Since the fix, an unparseable
+   page is saved to `data/debug/*-unparsed-*.html`, logged as `parse_retry`, and loaded once
+   more; a second failure fails the run (resumable). Inspect the dumps to learn what Last.fm
+   served — it may be an undetected soft block.
+3. Starlette deprecation warning in tests (`httpx` → `httpx2` for TestClient); harmless for now.
+4. Name shadowing: parser modules import a helper called `text`; don't name locals `text`.
 
 **Accepted limitations** (documented in README)
 * Same-minute repeat split across pages *while new plays arrive* is stored once.
@@ -220,9 +252,9 @@ Every change an agent hands back should report:
 
 | Item | Status | Needs |
 |---|---|---|
-| Commit the Pro-locked-reports fix | Staged, message in `.git/COMMIT_MSG_locked_reports` | User runs `git commit -F` |
+| Commit the parse-retry fix + KB update | Staged, message in `.git/COMMIT_MSG_parse_retry` | User runs `git commit -F` |
 | **Web frontend** | Discussing. Proposal: Svelte + TypeScript + Vite SPA, built to static files served by FastAPI at `/`; types generated from `/openapi.json` (`openapi-typescript`); Apache ECharts (timeline zoom, hour×weekday heatmap, top-N bars); screens: Overview, Listening, Library, Loved/Charts/Reports, Collection control, Export. Alternatives weighed: Jinja2+HTMX (no Node), React, Streamlit/NiceGUI (rejected: heavy). | User answers: localhost only vs phone/LAN (token login)? Node build step OK? Commit built assets? User switcher (emc298 + Y2K_Ends)? |
-| Y2K_Ends full scrobble history | 40-page sample run (run 3) started; rest ≈ 3,700 pages ≈ 1 day | User go-ahead; resume with `collect Y2K_Ends --mode full --steps scrobbles` |
+| Y2K_Ends full scrobble history | Run 3 paused at its 40-page budget: 2,000 of 187,299 scrobbles (2026 window, newest first; 1 one-off bad page, no CAPTCHA). Rest ≈ 3,700 pages ≈ 1 day | User go-ahead; `lastfm-scrape collect --resume 3` (no `--max-pages` = run to the end) |
 | Fix live-run recovery (trap 1) | Not started | Small; no schema change if based on `updated_at` |
 | Delete `.venv.old-nosqlite` | Leftover, gitignored | User OK |
 | Non-editable install support | Out of scope (checkout-based app) | Only if packaging is wanted |
