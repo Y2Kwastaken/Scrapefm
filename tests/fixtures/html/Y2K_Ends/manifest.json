@@ -1,0 +1,50 @@
+{
+  "username": "Y2K_Ends",
+  "pages": {
+    "listening_report_week": {
+      "url": "https://www.last.fm/user/Y2K_Ends/listening-report/week",
+      "final_url": null,
+      "title": "Y2K_Ends\u2019s week in music\n | Last.fm",
+      "bytes": 414841,
+      "fetched_at": "2026-12-01T21:22:00+00:00"
+    },
+    "library": {
+      "url": "https://www.last.fm/user/Y2K_Ends/library",
+      "final_url": null,
+      "title": "Y2K_Ends\u2019s Library | Last.fm",
+      "bytes": 617871,
+      "fetched_at": "2026-12-01T21:22:00+00:00"
+    },
+    "loved": {
+      "url": "https://www.last.fm/user/Y2K_Ends/loved",
+      "final_url": null,
+      "title": "Y2K_Ends's loved tracks | Last.fm",
+      "bytes": 268201,
+      "fetched_at": "2026-12-01T21:22:00+00:00"
+    },
+    "tags": {
+      "url": "https://www.last.fm/user/Y2K_Ends/tags",
+      "final_url": "https://www.last.fm/user/Y2K_Ends/tags",
+      "title": "Y2K_Ends's tags | Last.fm",
+      "bytes": 151723,
+      "fetched_at": "2026-12-01T22:58:20+00:00",
+      "logged_in": true
+    },
+    "top_artists_last30": {
+      "url": "https://www.last.fm/user/Y2K_Ends/library/artists?date_preset=LAST_30_DAYS",
+      "final_url": "https://www.last.fm/user/Y2K_Ends/library/artists?date_preset=LAST_30_DAYS",
+      "title": "Y2K_Ends\u2019s Library | Last.fm",
+      "bytes": 508362,
+      "fetched_at": "2026-12-01T22:58:39+00:00",
+      "logged_in": true
+    },
+    "top_tracks_last30": {
+      "url": "https://www.last.fm/user/Y2K_Ends/library/tracks?date_preset=LAST_30_DAYS",
+      "final_url": "https://www.last.fm/user/Y2K_Ends/library/tracks?date_preset=LAST_30_DAYS",
+      "title": "Y2K_Ends\u2019s Library | Last.fm",
+      "bytes": 773477,
+      "fetched_at": "2026-12-01T22:58:57+00:00",
+      "logged_in": true
+    }
+  }
+}

@@ -1,0 +1,294 @@
+"""Collection runs against the fake site: full, incremental, pause on CAPTCHA, stop, resume."""
+
+import threading
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import func, select
+
+from lastfm_scraper.collector import AccessChallengeError, CallableFetcher, CollectionManager, Collector
+from lastfm_scraper.collector.collector import recover_interrupted
+from lastfm_scraper.collector.fetcher import BrowserFetcher
+from lastfm_scraper.collector.offline import classify, import_directory
+from lastfm_scraper.db import (
+    ChartSnapshot,
+    CollectionEvent,
+    CollectionRun,
+    ListeningReport,
+    LovedTrack,
+    Scrobble,
+    User,
+    UserTag,
+)
+from tests.conftest import FIXTURES
+from tests.fake_site import FakeSite, Play, make_user
+
+
+def n(s, model, *where):
+    return s.scalar(select(func.count()).select_from(model).where(*where))
+
+
+@pytest.fixture
+def site():
+    user = make_user("alice", n_plays=23)
+    user.loved = [(p.artist, p.track, p.at + timedelta(minutes=1)) for p in user.plays[:7]]
+    user.tags = [("indie", 4), ("post-punk", 2)]
+    return FakeSite(user, page_size=5)
+
+
+def collector(session_factory, site, settings, stop=None):
+    return Collector(session_factory, CallableFetcher(site.fetch), settings, stop)
+
+
+def run_to_end(session_factory, site, settings, username="alice", mode="full", **kw):
+    c = collector(session_factory, site, settings)
+    run_id = c.create_run(username, mode, **kw)
+    return run_id, c.run(run_id)
+
+
+def test_full_run_collects_everything(session_factory, site, settings):
+    run_id, status = run_to_end(session_factory, site, settings)
+    assert status == "completed"
+    with session_factory() as s:
+        user = s.scalar(select(User))
+        assert user.total_scrobbles == 23 and user.timezone == "America/Chicago"
+        assert n(s, Scrobble) == 23
+        assert n(s, LovedTrack, LovedTrack.removed_at.is_(None)) == 7
+        assert n(s, UserTag) == 2
+        assert n(s, ListeningReport) == 2
+        snaps = s.scalars(select(ChartSnapshot)).all()
+        assert {x.kind for x in snaps} == {"artists", "albums", "tracks"}
+        # chart_max_pages=2 with 5 rows/page: the tracks chart (7 distinct songs x artists) is truncated
+        assert all(x.pages_collected <= 2 for x in snaps)
+        run = s.get(CollectionRun, run_id)
+        assert run.stats["scrobbles"]["inserted"] == 23 - 10   # the profile already stored the 10 newest
+        assert run.user.last_collected_at is not None
+        # the event log records progress per window/step, not every page fetched
+        kinds = [k for (k,) in s.execute(select(CollectionEvent.kind).where(CollectionEvent.run_id == run_id))]
+        assert "page" not in kinds
+        assert {"run_created", "run_started", "step_started", "step_completed", "run_completed"} <= set(kinds)
+        windows = s.scalars(select(CollectionEvent).where(CollectionEvent.kind == "window_completed")).all()
+        assert len(windows) == len([u for u in site.requests if "/library?" in u and "page=" not in u])
+        assert sum(e.data["seen"] for e in windows) == 23
+    # full history walked in calendar-year windows, newest first, from "scrobbling since",
+    # then one catch-all window for plays dated before the account existed
+    lib = [u for u in site.requests if "/library?" in u and "from=" in u]
+    this_year = datetime.now(timezone.utc).year
+    assert f"from={this_year}-01-01&to={this_year}-12-31" in lib[0]
+    assert "from=2016-01-01&to=2016-12-31" in lib[-2] and "from=2002-01-01&to=2015-12-31" in lib[-1]
+
+
+def test_rerun_is_idempotent(session_factory, site, settings):
+    run_to_end(session_factory, site, settings)
+    run_to_end(session_factory, site, settings)
+    with session_factory() as s:
+        assert n(s, Scrobble) == 23
+        assert n(s, LovedTrack) == 7
+
+
+def test_incremental_fetches_only_new_pages(session_factory, site, settings):
+    run_to_end(session_factory, site, settings, steps=["profile", "scrobbles"])
+    user = site.users["alice"]
+    newest = max(p.at for p in user.plays)
+    user.plays += [Play("New Artist", f"New {i}", newest + timedelta(hours=i + 1)) for i in range(6)]
+    site.requests.clear()
+    _, status = run_to_end(session_factory, site, settings, mode="incremental", steps=["scrobbles"])
+    assert status == "completed"
+    with session_factory() as s:
+        assert n(s, Scrobble) == 29
+    # 6 new plays at 5/page: pages 1-2 hold them, page 2 already reaches stored plays -> stop.
+    assert [u.rsplit("/", 1)[-1] for u in site.requests] == ["library", "library?page=2"]
+
+
+def test_incremental_without_data_falls_back_to_full(session_factory, site, settings):
+    _, status = run_to_end(session_factory, site, settings, mode="incremental", steps=["scrobbles"])
+    assert status == "completed"
+    with session_factory() as s:
+        assert n(s, Scrobble) == 23
+        assert n(s, CollectionEvent, CollectionEvent.message.like("%full history%")) == 1
+
+
+def test_captcha_pauses_without_retrying_and_resume_completes(session_factory, site, settings):
+    site.challenge_at[4] = "captcha"
+    c = collector(session_factory, site, settings)
+    run_id = c.create_run("alice", "full")
+    assert c.run(run_id) == "paused"
+    assert len(site.requests) == 4                       # stopped right there: no retries
+    with session_factory() as s:
+        run = s.get(CollectionRun, run_id)
+        assert run.pause_reason.startswith("captcha")
+        assert run.current_step == "scrobbles"
+        assert run.checkpoint["state"]["page"] >= 1      # where to pick up
+        stored = n(s, Scrobble)
+        ev = s.scalar(select(CollectionEvent).where(CollectionEvent.kind == "captcha"))
+        assert ev.level == "warning" and ev.url == site.requests[3]
+    assert stored > 0
+    # Resume: continues from the failed page, finishes, no duplicates.
+    assert collector(session_factory, site, settings).run(run_id) == "completed"
+    assert site.requests[4] == site.requests[3]           # the CAPTCHA'd page is fetched again first
+    with session_factory() as s:
+        assert n(s, Scrobble) == 23
+        assert s.get(CollectionRun, run_id).status == "completed"
+        kinds = [e.kind for e in s.scalars(select(CollectionEvent).where(CollectionEvent.run_id == run_id))]
+        assert "run_resumed" in kinds and kinds[-1] == "run_completed"
+
+
+def test_stop_request_keeps_state(session_factory, site, settings):
+    stop = threading.Event()
+    original = site.fetch
+
+    def fetch_then_stop(url):
+        html = original(url)
+        if len(site.requests) == 3:
+            stop.set()
+        return html
+
+    c = Collector(session_factory, CallableFetcher(fetch_then_stop), settings, stop)
+    run_id = c.create_run("alice", "full")
+    assert c.run(run_id) == "stopped"
+    assert len(site.requests) == 3
+    assert collector(session_factory, site, settings).run(run_id) == "completed"
+    with session_factory() as s:
+        assert n(s, Scrobble) == 23
+
+
+def test_page_budget_pauses_run(session_factory, site, settings):
+    budget = settings.model_copy(update={"max_pages_per_run": 2})
+    c = Collector(session_factory, CallableFetcher(site.fetch), budget)
+    run_id = c.create_run("alice", "full")
+    assert c.run(run_id) == "paused"
+    with session_factory() as s:
+        assert "budget" in s.get(CollectionRun, run_id).pause_reason
+    assert len(site.requests) == 2
+
+
+def test_unparseable_page_fails_run_but_it_can_resume(session_factory, site, settings):
+    site.broken_at.add(1)
+    c = collector(session_factory, site, settings)
+    run_id = c.create_run("alice", "full")
+    assert c.run(run_id) == "failed"
+    with session_factory() as s:
+        run = s.get(CollectionRun, run_id)
+        assert "ParseError" in run.error
+        assert s.scalar(select(CollectionEvent).where(CollectionEvent.kind == "error")).data["traceback"]
+    assert collector(session_factory, site, settings).run(run_id) == "completed"
+
+
+def test_completed_runs_cannot_be_rerun(session_factory, site, settings):
+    run_id, _ = run_to_end(session_factory, site, settings, steps=["profile"])
+    with pytest.raises(ValueError):
+        collector(session_factory, site, settings).run(run_id)
+
+
+def test_unknown_steps_are_rejected(session_factory, site, settings):
+    with pytest.raises(ValueError):
+        collector(session_factory, site, settings).create_run("alice", "full", ["scrobbles", "playlists"])
+
+
+def test_unloved_tracks_are_marked_removed_on_next_run(session_factory, site, settings):
+    run_to_end(session_factory, site, settings, steps=["loved"])
+    site.users["alice"].loved.pop(0)
+    run_to_end(session_factory, site, settings, steps=["loved"])
+    with session_factory() as s:
+        assert n(s, LovedTrack) == 7
+        assert n(s, LovedTrack, LovedTrack.removed_at.isnot(None)) == 1
+
+
+def test_interrupted_runs_are_recovered_as_stopped(session_factory, site, settings):
+    c = collector(session_factory, site, settings)
+    run_id = c.create_run("alice", "full")
+    with session_factory() as s:
+        s.get(CollectionRun, run_id).status = "running"
+        s.commit()
+    assert recover_interrupted(session_factory) == 1
+    with session_factory() as s:
+        assert s.get(CollectionRun, run_id).status == "stopped"
+
+
+# --------------------------------------------------------------------------- manager (background thread)
+
+def test_manager_start_status_and_resume_unfinished(session_factory, site, settings):
+    site.challenge_at[2] = "captcha"
+    m = CollectionManager(session_factory, lambda: CallableFetcher(site.fetch), settings)
+    run_id, resumed = m.start("alice", "full")
+    assert not resumed
+    assert m.wait(10)
+    st = m.status()
+    assert not st["running"] and st["run"]["status"] == "paused" and st["last_event"]["kind"] == "captcha"
+    # Starting again resumes the paused run instead of starting over.
+    again, resumed = m.start("alice", "full")
+    assert (again, resumed) == (run_id, True)
+    assert m.wait(10)
+    assert m.status()["run"]["status"] == "completed"
+
+
+def test_manager_stop(session_factory, site, settings):
+    gate = threading.Event()
+
+    def slow_fetch(url):
+        gate.wait(5)
+        return site.fetch(url)
+
+    m = CollectionManager(session_factory, lambda: CallableFetcher(slow_fetch), settings)
+    run_id, _ = m.start("alice", "full")
+    assert m.is_running
+    with pytest.raises(Exception, match="already active"):
+        m.start("alice", "full")
+    m.stop()
+    gate.set()
+    assert m.wait(10)
+    with session_factory() as s:
+        assert s.get(CollectionRun, run_id).status == "stopped"
+    m.resume(run_id)
+    assert m.wait(10)
+    assert m.status()["run"]["status"] == "completed"
+
+
+# --------------------------------------------------------------------------- browser fetcher mapping
+
+class _FakeBrowser:
+    def __init__(self, exc):
+        self.exc = exc
+        self.quit_called = False
+
+    def get_html(self, url):
+        raise self.exc
+
+    def quit(self):
+        self.quit_called = True
+
+
+@pytest.mark.parametrize("exc_name, kind", [
+    ("CaptchaRequiredError", "captcha"), ("CaptchaCooldownError", "cooldown"), ("BlockedError", "blocked"),
+    ("ChallengeNotClearedError", "challenge"), ("RateLimitedError", "rate_limited"), ("LoginError", "login"),
+])
+def test_browser_errors_become_access_challenges(exc_name, kind):
+    import lastfm_scraper.browser as b
+
+    fake = _FakeBrowser(getattr(b, exc_name)("nope"))
+    f = BrowserFetcher()
+    f._browser = fake
+    with pytest.raises(AccessChallengeError) as info:
+        f.fetch("https://www.last.fm/user/x")
+    assert info.value.kind == kind
+    assert fake.quit_called and f._browser is None     # the browser is closed, not hammered
+
+
+# --------------------------------------------------------------------------- offline import
+
+def test_classify_urls():
+    assert classify("https://www.last.fm/user/emc298").kind == "profile"
+    assert classify("https://www.last.fm/user/emc298/library?page=2").kind == "library"
+    c = classify("https://www.last.fm/user/emc298/library/albums?date_preset=ALL")
+    assert (c.kind, c.chart_kind, c.period) == ("chart", "albums", "ALL")
+    assert classify("https://www.last.fm/user/emc298/listening-report/year").period == "year"
+    assert classify("https://www.last.fm/music/Radiohead") is None
+
+
+def test_import_saved_fixtures(session_factory):
+    stats = import_directory(session_factory, FIXTURES / "emc298")
+    assert stats["profile"] == 1 and stats["chart"] == 6 and stats["report"] == 2
+    import_directory(session_factory, FIXTURES / "emc298")   # idempotent for scrobbles
+    with session_factory() as s:
+        assert n(s, Scrobble) == 200        # pages 1, 2, 200 and 477 (the 2018 window repeats page 1)
+        assert n(s, ListeningReport) == 2

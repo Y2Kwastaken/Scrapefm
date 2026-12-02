@@ -1,0 +1,157 @@
+{
+  "username": "emc298",
+  "pages": {
+    "profile": {
+      "url": "https://www.last.fm/user/emc298",
+      "final_url": "https://www.last.fm/user/emc298",
+      "title": "emc298\u2019s Music Profile | Last.fm",
+      "bytes": 301986,
+      "fetched_at": "2026-12-01T22:07:41+00:00",
+      "logged_in": true
+    },
+    "listening_report_week": {
+      "url": "https://www.last.fm/user/emc298/listening-report/week",
+      "final_url": "https://www.last.fm/user/emc298/listening-report/week",
+      "title": "emc298\u2019s week in music | Last.fm",
+      "bytes": 133463,
+      "fetched_at": "2026-12-01T22:08:00+00:00",
+      "logged_in": true
+    },
+    "listening_report_year": {
+      "url": "https://www.last.fm/user/emc298/listening-report/year",
+      "final_url": "https://www.last.fm/user/emc298/listening-report/year",
+      "title": "emc298\u2019s year in music | Last.fm",
+      "bytes": 133434,
+      "fetched_at": "2026-12-01T22:08:20+00:00",
+      "logged_in": true
+    },
+    "library": {
+      "url": "https://www.last.fm/user/emc298/library",
+      "final_url": "https://www.last.fm/user/emc298/library",
+      "title": "emc298\u2019s Library | Last.fm",
+      "bytes": 638050,
+      "fetched_at": "2026-12-01T22:08:42+00:00",
+      "logged_in": true
+    },
+    "library_page2": {
+      "url": "https://www.last.fm/user/emc298/library?page=2",
+      "final_url": "https://www.last.fm/user/emc298/library?page=2",
+      "title": "emc298\u2019s Library | Last.fm",
+      "bytes": 637870,
+      "fetched_at": "2026-12-01T22:09:10+00:00",
+      "logged_in": true
+    },
+    "library_date_range": {
+      "url": "https://www.last.fm/user/emc298/library?from=2024-01-01&to=2024-12-31",
+      "final_url": "https://www.last.fm/user/emc298/library?from=2024-01-01&to=2024-12-31",
+      "title": "emc298\u2019s Library | Last.fm",
+      "bytes": 169531,
+      "fetched_at": "2026-12-01T22:09:34+00:00",
+      "logged_in": true
+    },
+    "library_preset_last30": {
+      "url": "https://www.last.fm/user/emc298/library?date_preset=LAST_30_DAYS",
+      "final_url": "https://www.last.fm/user/emc298/library?date_preset=LAST_30_DAYS",
+      "title": "emc298\u2019s Library | Last.fm",
+      "bytes": 179462,
+      "fetched_at": "2026-12-01T22:09:50+00:00",
+      "logged_in": true
+    },
+    "loved": {
+      "url": "https://www.last.fm/user/emc298/loved",
+      "final_url": "https://www.last.fm/user/emc298/loved",
+      "title": "emc298's loved tracks | Last.fm",
+      "bytes": 145227,
+      "fetched_at": "2026-12-01T22:10:15+00:00",
+      "logged_in": true
+    },
+    "top_artists": {
+      "url": "https://www.last.fm/user/emc298/library/artists?date_preset=ALL",
+      "final_url": "https://www.last.fm/user/emc298/library/artists?date_preset=ALL",
+      "title": "emc298\u2019s Library | Last.fm",
+      "bytes": 415071,
+      "fetched_at": "2026-12-01T22:10:43+00:00",
+      "logged_in": true
+    },
+    "top_artists_last7": {
+      "url": "https://www.last.fm/user/emc298/library/artists?date_preset=LAST_7_DAYS",
+      "final_url": "https://www.last.fm/user/emc298/library/artists?date_preset=LAST_7_DAYS",
+      "title": "emc298\u2019s Library | Last.fm",
+      "bytes": 209089,
+      "fetched_at": "2026-12-01T22:11:10+00:00",
+      "logged_in": true
+    },
+    "top_albums": {
+      "url": "https://www.last.fm/user/emc298/library/albums?date_preset=ALL",
+      "final_url": "https://www.last.fm/user/emc298/library/albums?date_preset=ALL",
+      "title": "Albums for emc298 | Last.fm",
+      "bytes": 684779,
+      "fetched_at": "2026-12-01T22:11:41+00:00",
+      "logged_in": true
+    },
+    "top_tracks": {
+      "url": "https://www.last.fm/user/emc298/library/tracks?date_preset=ALL",
+      "final_url": "https://www.last.fm/user/emc298/library/tracks?date_preset=ALL",
+      "title": "emc298\u2019s Library | Last.fm",
+      "bytes": 782210,
+      "fetched_at": "2026-12-01T22:11:54+00:00",
+      "logged_in": true
+    },
+    "recent_tracks": {
+      "url": "https://www.last.fm/user/emc298/library?page=1",
+      "final_url": "https://www.last.fm/user/emc298/library?page=1",
+      "title": "emc298\u2019s Library | Last.fm",
+      "bytes": 637943,
+      "fetched_at": "2026-12-01T22:12:12+00:00",
+      "logged_in": true
+    },
+    "tags": {
+      "url": "https://www.last.fm/user/emc298/tags",
+      "final_url": "https://www.last.fm/user/emc298/tags",
+      "title": "emc298's tags | Last.fm",
+      "bytes": 146448,
+      "fetched_at": "2026-12-01T22:12:30+00:00",
+      "logged_in": true
+    },
+    "library_year_2018": {
+      "url": "https://www.last.fm/user/emc298/library?from=2018-01-01&to=2018-12-31",
+      "final_url": "https://www.last.fm/user/emc298/library?from=2018-01-01&to=2018-12-31",
+      "title": "emc298\u2019s Library | Last.fm",
+      "bytes": 642912,
+      "fetched_at": "2026-12-01T22:56:27+00:00",
+      "logged_in": true
+    },
+    "library_page200": {
+      "url": "https://www.last.fm/user/emc298/library?page=200",
+      "final_url": "https://www.last.fm/user/emc298/library?page=200",
+      "title": "emc298\u2019s Library | Last.fm",
+      "bytes": 639160,
+      "fetched_at": "2026-12-01T22:56:55+00:00",
+      "logged_in": true
+    },
+    "library_last_page": {
+      "url": "https://www.last.fm/user/emc298/library?page=477",
+      "final_url": "https://www.last.fm/user/emc298/library?page=477",
+      "title": "emc298\u2019s Library | Last.fm",
+      "bytes": 642531,
+      "fetched_at": "2026-12-01T22:57:23+00:00",
+      "logged_in": true
+    },
+    "top_artists_page2": {
+      "url": "https://www.last.fm/user/emc298/library/artists?date_preset=ALL&page=2",
+      "final_url": "https://www.last.fm/user/emc298/library/artists?date_preset=ALL&page=2",
+      "title": "emc298\u2019s Library | Last.fm",
+      "bytes": 498127,
+      "fetched_at": "2026-12-01T22:57:49+00:00",
+      "logged_in": true
+    },
+    "top_tracks_last_page": {
+      "url": "https://www.last.fm/user/emc298/library/tracks?date_preset=ALL&page=192",
+      "final_url": "https://www.last.fm/user/emc298/library/tracks?date_preset=ALL&page=192",
+      "title": "emc298\u2019s Library | Last.fm",
+      "bytes": 674089,
+      "fetched_at": "2026-12-01T22:58:13+00:00",
+      "logged_in": true
+    }
+  }
+}

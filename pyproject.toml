@@ -1,0 +1,33 @@
+[project]
+name = "lastfm-scraper"
+version = "0.3.0"
+description = "Personal Last.fm profile scraper (headless Chrome via undetected-chromedriver) with SQLite and a FastAPI REST API"
+requires-python = ">=3.11"
+dependencies = [
+    "selenium>=4.20",
+    "undetected-chromedriver>=3.5.5",
+    "setuptools",            # undetected-chromedriver still imports distutils (removed in 3.12)
+    "beautifulsoup4>=4.12",
+    "lxml>=5.0",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "pydantic-settings>=2.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27"]   # httpx: FastAPI TestClient
+
+[project.scripts]
+lastfm-scrape = "lastfm_scraper.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["lastfm_scraper*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
