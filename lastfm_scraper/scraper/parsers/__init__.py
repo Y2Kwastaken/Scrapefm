@@ -8,7 +8,7 @@ from lastfm_scraper.scraper.parsers.library import (
     parse_top_artists,
     parse_top_tracks,
 )
-from lastfm_scraper.scraper.parsers.listening_report import ListeningReport, parse_listening_report
+from lastfm_scraper.scraper.parsers.listening_report import ListeningReport, ReportUnavailable, parse_listening_report
 from lastfm_scraper.scraper.parsers.profile import UserProfile, parse_profile
 from lastfm_scraper.scraper.parsers.tags import TagsPage, UserTag, parse_tags
 from lastfm_scraper.scraper.parsers.types import ChartPage, ChartRow
@@ -19,6 +19,7 @@ __all__ = [
     "ListeningReport",
     "Pagination",
     "ParseError",
+    "ReportUnavailable",
     "TagsPage",
     "UserProfile",
     "UserTag",

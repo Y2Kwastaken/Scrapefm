@@ -35,6 +35,7 @@ class FakeUser:
     plays: list[Play] = field(default_factory=list)        # any order
     loved: list[tuple[str, str, datetime]] = field(default_factory=list)   # artist, track, loved_at
     tags: list[tuple[str, int]] = field(default_factory=list)
+    locked_reports: set[str] = field(default_factory=set)   # periods that need Last.fm Pro
 
 
 def _music(*parts: str) -> str:
@@ -226,6 +227,13 @@ class FakeSite:
 
     def report(self, user: FakeUser, period: str) -> str:
         titles = {"week": "20 Nov 2026 - 26 Nov 2026", "month": "November 2026", "year": "2025"}
+        if period in user.locked_reports:   # the markup Last.fm shows accounts without Pro
+            body = ('<div class="listening-report-row__col listening-report-row--centered">'
+                    '<div class="no-scrobbles-container"><h3 class="no-scrobbles-header">Report locked</h3>'
+                    f'<p>With Last.fm Pro {user.username} could unlock their monthly and historic listening '
+                    'reports.</p></div></div>')
+            page = self._wrap(user, f"/listening-report/{period}", body)
+            return page.replace("<body>", f'<body class="listening-report_{period}">', 1)
         body = (f'<div class="listening-report-row"><div class="report-box-container--overview">'
                 f'<h2 class="report-headline-title">{titles[period]}</h2>'
                 f'<div class="report-headline-total">{len(user.plays)}</div></div></div>')

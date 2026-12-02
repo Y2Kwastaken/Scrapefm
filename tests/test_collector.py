@@ -78,6 +78,19 @@ def test_full_run_collects_everything(session_factory, site, settings):
     assert "from=2016-01-01&to=2016-12-31" in lib[-2] and "from=2002-01-01&to=2015-12-31" in lib[-1]
 
 
+def test_locked_reports_are_skipped_not_fatal(session_factory, site, settings):
+    site.users["alice"].locked_reports = {"year"}   # test settings: week + year
+    run_id, status = run_to_end(session_factory, site, settings, steps=["reports", "tags"])
+    assert status == "completed"
+    with session_factory() as s:
+        assert n(s, ListeningReport) == 1
+        assert s.get(CollectionRun, run_id).stats["reports"] == {"pages": 2, "stored": 1, "unavailable": 1}
+        ev = s.scalars(select(CollectionEvent).where(CollectionEvent.kind == "report_unavailable")).all()
+        assert [e.data["period"] for e in ev] == ["year"]
+        assert all(e.data["reason"] == "locked" and e.level == "info" for e in ev)
+        assert n(s, UserTag) == 2        # the run carried on to the next step
+
+
 def test_rerun_is_idempotent(session_factory, site, settings):
     run_to_end(session_factory, site, settings)
     run_to_end(session_factory, site, settings)

@@ -272,9 +272,21 @@ def _bounds_from_title(title: str | None, period: str | None, tz) -> tuple[datet
             last.replace(tzinfo=zone).astimezone(timezone.utc))
 
 
+class ReportUnavailable(ParseError):
+    """A real report page without a report: locked (monthly/yearly need Last.fm Pro) or no plays."""
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason   # "locked" | "empty"
+
+
 def parse_listening_report(html: str) -> ListeningReport:
     soup = make_soup(html)
     if soup.select_one(".listening-report-row") is None:
+        placeholder = soup.select_one(".listening-report-row--centered .no-scrobbles-container")
+        if placeholder is not None:
+            notice = " ".join(placeholder.get_text(" ", strip=True).split())
+            raise ReportUnavailable("locked" if "locked" in notice.lower() else "empty", notice[:200])
         raise ParseError("Not a listening report page")
 
     body_cls = " ".join(soup.body.get("class", [])) if soup.body else ""

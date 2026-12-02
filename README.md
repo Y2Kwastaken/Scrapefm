@@ -182,6 +182,8 @@ avatar are replaced (`scripts/sanitize_fixtures.py`) — and a test rejects unsa
 * Completeness checks rely on the totals Last.fm shows; without them a window is logged as
   `window_unverified`.
 * Reports: only the current week/month/year; charts: first 50 rows per period by default.
+  Monthly reports need Last.fm Pro on the *profile's* account; a locked report is skipped and
+  logged as `report_unavailable` instead of failing the run.
 * One collection at a time (SQLite); the API is meant for localhost or behind a TLS proxy.
 * CAPTCHAs can still appear: collection pauses and honours the cooldown, never solves them.
 * **Software-rendered WebGL.** The browser renders WebGL on the real GPU (ANGLE over EGL,

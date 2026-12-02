@@ -34,6 +34,7 @@ from lastfm_scraper.config import Settings, get_settings
 from lastfm_scraper.db import ChartSnapshot, CollectionEvent, CollectionRun, User, utcnow
 from lastfm_scraper.ingest import Ingestor
 from lastfm_scraper.scraper.parsers import (
+    ReportUnavailable,
     parse_library,
     parse_listening_report,
     parse_loved,
@@ -467,9 +468,17 @@ class Collector:
         periods = self.settings.report_periods
         while st["i"] < len(periods):
             period = periods[st["i"]]
-            report = ctx.fetch(urls.report(ctx.user.username, period, self.settings.base_url), parse_listening_report)
-            stored = ctx.ing.ingest_report(ctx.user, report)
-            ctx.stat(pages=1, stored=1 if stored else 0)
+            url = urls.report(ctx.user.username, period, self.settings.base_url)
+            try:
+                report = ctx.fetch(url, parse_listening_report)
+            except ReportUnavailable as exc:
+                # e.g. monthly/yearly reports of accounts without Last.fm Pro: nothing to store
+                ctx.event("report_unavailable", f"{period} report {exc.reason}: {exc}", url=url,
+                          data={"period": period, "reason": exc.reason})
+                ctx.stat(pages=1, unavailable=1)
+            else:
+                stored = ctx.ing.ingest_report(ctx.user, report)
+                ctx.stat(pages=1, stored=1 if stored else 0)
             st["i"] += 1
             ctx.save()
 

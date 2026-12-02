@@ -1,0 +1,242 @@
+# Knowledge base — Last.fm profile scraper
+
+Briefing for a PM / orchestrator that delegates work to coding agents. Distilled from the
+sessions that built 0.1–0.3.0 (Dec 2026). The README is the user-facing manual; this file is
+the *why*, the rules, the traps and the backlog. Keep it current when decisions change.
+
+---
+
+## 1. What this is
+
+A personal tool that collects a Last.fm user's **complete public listening history** by
+scraping the website with a headless browser, stores it in **SQLite**, and serves it through a
+**FastAPI** REST API (stats, library, exports, collection control).
+
+* Owner: a single user, running it on their own Linux desktop (Fedora 44, GNOME Wayland,
+  NVIDIA RTX 3060). Localhost use; no deployment target.
+* Primary profile: `emc298`. Second test profile: `Y2K_Ends` (≈ 187k scrobbles, no Pro).
+* Version **0.3.0**, signed commit `11fdd10`. A follow-up fix (Pro-locked reports) is staged.
+* Size: ~5.4k lines of app code, ~2.4k lines of tests (179 tests, all offline), 10 runtime deps.
+
+## 2. Non-negotiable rules (hand these to every agent)
+
+**Scraping ethics / site relationship**
+1. **Never use the official Last.fm API.** The user explicitly rejected it; prefer improving
+   scraping over switching.
+2. **Never solve, bypass or outsource CAPTCHAs.** On a CAPTCHA or access challenge: record the
+   event, keep collection state, **pause** — never retry in a loop.
+3. Pacing stays polite: **15–30 s between page loads** (defaults). Don't lower them.
+4. Live runs during development stay tiny (a handful of pages). Test against fixtures and the
+   fake site, not Last.fm.
+5. A CAPTCHA starts a **6 h cooldown** (`data/captcha-state.json`); don't delete it to "unblock".
+
+**Secrets & privacy**
+6. Scraper-account credentials live **only** in gitignored `.env`
+   (`LASTFM_LOGIN_USERNAME`, `LASTFM_LOGIN_PASSWORD`). The scraper account's **username must
+   not appear anywhere in the repo** — logged-in pages contain it, so every saved fixture
+   goes through `scripts/sanitize_fixtures.py` (→ `fixture-viewer`). Verify with a grep of
+   the staged tree before any commit.
+7. Never stage `data/` (DB, Chrome profile with session cookies, debug dumps), `.env`,
+   `.venv*`, `captcha-state.json`.
+8. Don't put the user's email or name into anything sent to external services.
+
+**Git**
+9. Commits are **GPG-signed**; pinentry times out inside agent sessions. Agents **stage** and
+   hand the user a `! git commit -F <msgfile>` command. **Never** bypass signing
+   (`--no-gpg-sign`, `-c commit.gpgsign=false`). Only commit/push when the user asks.
+
+**Product decisions already made**
+10. **Data integrity first.** No change may lose or double-count scrobbles.
+11. **Keep DB schema and API responses compatible.** Breaking changes must be *explained and
+    approved before* implementation.
+12. The **stats endpoints are core features** (`/stats/summary`, `/stats/timeline`,
+    `/stats/hours`, profile stats). Never propose removing them.
+13. Exports are **JSON only** (per dataset + whole collection). CSV/NDJSON were removed on
+    purpose; `format=json` is still accepted, other formats → 422.
+14. Event log keeps operational events only (no per-page events).
+15. **Fingerprint tuning is closed.** Software-rendered WebGL is a documented limitation;
+    don't spend time on stealth unless the user reopens it.
+16. Debloat mindset: personal tool, no enterprise machinery, fewer deps, targeted changes over
+    rewrites, no stylistic rewrites of working code, don't delete useful tests to cut counts.
+
+## 3. Architecture
+
+```
+headless Chrome ──► browser/ ──► collector/fetcher ──► collector/collector ──► parsers ──► ingest ──► SQLite
+ (undetected-       stealth,      BrowserFetcher        steps, windows,         HTML→         dedupe,     (Alembic
+  chromedriver)     auth, errors  (error → pause)       checkpoints, events     dataclasses   normalize   0001–0003)
+                                                                                                             │
+                                          cooldown.py (CAPTCHA state file) ◄── shared ──► api/ (FastAPI) ◄───┘
+```
+
+| Package | Role | Notes |
+|---|---|---|
+| `browser/` | `StealthBrowser`: launch, load page, detect challenge/CAPTCHA, login | Raises `BrowserError` subclasses, each with a `kind` |
+| `cooldown.py` | Read/write CAPTCHA cooldown file | No Selenium import; used by browser and API |
+| `scraper/parsers/` | Pure functions HTML → dataclasses | No network, no DB; tested on saved pages |
+| `collector/` | Runs: steps, checkpoints, retries, pause/resume, events | `Fetcher` protocol keeps it browser-independent |
+| `ingest/` | Writes parsed data; dedup and name normalisation | |
+| `db/` | Models, engine (WAL, FKs), migrations, audit | SQLite only |
+| `api/` | FastAPI app, routes, schemas, security | Errors always `{"detail": ...}` |
+| `cli.py` | `lastfm-scrape` fetch, manual-login, db, collect, status, audit, import-html, serve | |
+
+Independence requirement: parsers, DB, ingest and API must work and be testable **without**
+a browser or network. Live collection is the fragile part.
+
+## 4. Data model & integrity invariants
+
+* **Scrobble identity** = `(user, track, played_at minute, seq)`. Last.fm library pages show
+  minute precision; `seq` numbers repeats of the same track in the same minute. Seconds
+  (`played_at_exact`) exist only for plays seen on the profile page.
+* **Page-boundary carry:** same-minute repeats split across two pages are counted via a carry
+  of the previous page's tail — only when the list provably didn't move (page totals equal).
+* **Full runs** walk the library in **calendar-year windows**, newest first, from the profile's
+  "scrobbling since" year, plus one catch-all window 2002 → (first year − 1) for imported plays.
+  Each window's rows are checked against the site's total; shortfall → one rescan →
+  `window_incomplete` warning. No total shown → `window_unverified`.
+* **Incremental runs** page newest-first down to the **sync watermark**
+  `users.scrobbles_synced_through`, advanced only when a scrobbles step completes.
+* Anomalies (served page ≠ requested, empty mid-list page) **fail the run** (resumable) rather
+  than silently ending a window.
+* Scrobbles are **append-only** (deletions on Last.fm stay). Loved tracks keep history
+  (`removed_at`); charts are snapshots; profile has snapshot history.
+* Every page commits **data + checkpoint together** → crash/Ctrl-C/CAPTCHA lose at most the
+  in-flight page.
+* `lastfm-scrape audit` runs 11 checks (FKs, SQLite integrity, minute precision, exact-time
+  mismatch, seq gaps, watermark ahead of data, chart artist mismatch, 4× name_key drift).
+  It must stay clean; exit 1 on errors.
+
+**Run lifecycle:** `pending → running → completed | paused | stopped | failed`.
+Resumable: paused, stopped, failed. `paused` = access challenge or page budget;
+`stopped` = stop request or process died; `failed` = exception (traceback in the event).
+Steps: `profile, scrobbles, loved, charts, reports, tags`. Modes: `full`, `incremental`
+(falls back to full when nothing is synced yet). One collection at a time.
+
+**Event kinds** (table `collection_events`): run_created/started/resumed/completed,
+step_started/completed, window_completed, fetch_retry, captcha/blocked/challenge/
+rate_limited/login/cooldown (pause reasons), budget, run_stopped, stop_requested, error,
+run_interrupted, list_grew/list_shrank, rows_skipped, window_incomplete/unverified, coverage,
+loved_removed, report_unavailable, info.
+
+**Error mapping** (`collector/fetcher.py`): a `BrowserError` with a `kind` →
+`AccessChallengeError` (pause, never retried); without `kind` → `FetchError` (retried
+`fetch_retries` times with backoff); anything else → `FetchError`.
+
+## 5. API surface (all under `/api`)
+
+* Health: `GET /health` (no auth).
+* Users: `/users`, `/users/{u}`, `/users/{u}/profile-history`.
+* Listening: `/scrobbles` (filters, from/to, sort, paging), `/scrobbles/recent`, `/artists`,
+  `/artists/{name}`, `/albums`, `/tracks`, `/loved`, `/charts`, `/charts/latest`,
+  `/charts/{id}`, `/reports`, `/reports/{id}`, `/tags`.
+* Stats (core): `/stats/summary`, `/stats/timeline` (day/week/month/year, user's TZ),
+  `/stats/hours`.
+* Export: `/export/{dataset}` (JSON stream), `/export` (everything, one JSON document).
+* Collection: `GET /collection/status`, `POST /collection/start`, `POST /collection/stop`,
+  `POST /collection/runs/{id}/resume`, `GET /collection/runs`, `/runs/{id}`,
+  `/runs/{id}/events`, `GET /collection/events?kind=captcha`.
+* Conventions: lists return `{items, page, page_size, total, pages}` (max page_size 500);
+  dates accept `YYYY-MM-DD` (user's timezone, `to` inclusive), ISO 8601 or epoch seconds;
+  sort is `sort=-scrobbles,name` with whitelisted keys; errors are `{"detail": ...}`.
+* Security: localhost-only by default; optional bearer token (`LASTFM_API_TOKEN`) for control
+  endpoints (and reads with `LASTFM_API_AUTH_READS`); Origin check on control endpoints;
+  Host-header allowlist (DNS-rebinding). `serve` refuses a non-loopback host without a token.
+* Live docs: `/docs`, `/openapi.json` (the only API reference; `docs/API.md` was removed).
+
+## 6. Last.fm / site knowledge (hard-won)
+
+* Plain HTTP clients get **406**; plain headless Playwright gets stuck on Fastly's
+  "Client Challenge". undetected-chromedriver passes it.
+* Fastly escalates to an **image CAPTCHA** after bursts (~5 requests in ~20 s), even on
+  `/login`. Detection uses `#captchaContainer` / `#capInput`, not just page titles.
+* Guests also get a `sessionid` cookie → login state is checked from the page header
+  ("Log In" link), not the cookie.
+* `manual-login` must launch Chromium with `--password-store=basic` (same as the scraper),
+  otherwise the scraper can't decrypt the session cookie.
+* Fingerprint approach: report the machine's **real, consistent values** via launch flags —
+  real GPU through ANGLE/EGL in headless, `--screen-info` 1920×1080, `--user-agent` at launch
+  (so Web Workers agree). selenium-stealth was removed: on Chromium 158 its JS patches were
+  themselves detectable.
+* Library: 50 rows/page, minute precision, page footer carries the timezone (fallback: the
+  profile's timezone). Charts: `?date_preset=LAST_7_DAYS|LAST_30_DAYS|LAST_365_DAYS|ALL`.
+* **Monthly listening reports need Last.fm Pro on the profile's account**; otherwise the page
+  shows "Report locked" (`.no-scrobbles-container`). Weekly and current-year reports were
+  available for Y2K_Ends. Handled as `ReportUnavailable` → `report_unavailable` event.
+* Scale: Y2K_Ends ≈ 3,750 library pages → **about a day** for a full history at polite pace.
+
+## 7. Dev environment & workflow
+
+* Python **3.14 (system)** venv in `.venv`. `/usr/local` Python 3.12 lacks `_sqlite3` — never
+  build venvs with it (`uv venv --python "$(readlink -f .venv/bin/python)"` is safe).
+* **Editable install only:** `uv pip install --python .venv/bin/python -e '.[dev]'`. The app
+  resolves `alembic/`, `data/` and `.env` from the checkout; a non-editable install can't find
+  its migrations.
+* Tests: `.venv/bin/pytest -q` (≈ 25 s, offline). `tests/fake_site.py` renders real Last.fm
+  markup from in-memory data and can inject CAPTCHAs; saved pages live in
+  `tests/fixtures/html/{emc298,Y2K_Ends}/` with a `manifest.json`.
+* Test settings use `report_periods=["week","year"]` and small page sizes — read
+  `tests/conftest.py` before writing count-based assertions.
+* New fixtures: `python scripts/fetch_fixtures.py <user> name=/path ...` (polite, sanitizes).
+* Config: everything in `lastfm_scraper/config.py`, overridable via `LASTFM_*` env / `.env`.
+* No linter is configured in the repo.
+
+## 8. Definition of done (verification checklist)
+
+Every change an agent hands back should report:
+1. `pytest -q` — all pass (currently 179).
+2. `lastfm-scrape audit` on `data/lastfm.db` — all ok (11/11).
+3. If API code changed: OpenAPI diff (`create_app().openapi()` before/after) shows only
+   intended changes. **Do this against a temp DB** (see §9, trap 1).
+4. If deps/packaging changed: fresh editable install from staged files
+   (`git checkout-index -a --prefix=<tmp>/`), migrate, audit, tests.
+5. Secrets check: no `.env` credential value and no `data/`/profile paths in the staged tree.
+6. Breaking changes listed explicitly and approved by the user before implementation.
+7. Staged, with a commit message file; the user commits (signed).
+
+## 9. Known issues, traps & limitations
+
+**Open bugs / traps**
+1. **Creating the API app marks live runs as stopped.** `create_app()` → `CollectionManager`
+   → `recover_interrupted()` marks every `running` run as `stopped`, even one actively running
+   in a separate CLI process. Data stays safe (the live process keeps committing and writes
+   its final status), but status is wrong meanwhile and a spurious `run_interrupted` event is
+   logged. Don't start `serve` or instantiate the app against the real DB during a CLI
+   `collect`. Proper fix (not done): liveness check, e.g. skip runs whose `updated_at` is
+   recent, or a process lock.
+2. Starlette deprecation warning in tests (`httpx` → `httpx2` for TestClient); harmless for now.
+3. Name shadowing: parser modules import a helper called `text`; don't name locals `text`.
+
+**Accepted limitations** (documented in README)
+* Same-minute repeat split across pages *while new plays arrive* is stored once.
+* Deleted plays on Last.fm stay in the DB; `played_at` minute precision.
+* Reports: current week/month/year only; charts: first 50 rows per period.
+* One collection at a time (SQLite); API meant for localhost or behind a TLS proxy.
+* CAPTCHAs still occur; collection pauses and cools down.
+* Software-rendered WebGL (VMs, containers, Xvfb, `LASTFM_GPU=false`) raises CAPTCHA rate;
+  only a warning at browser start. Machine has no Xvfb; headed windows can't be hidden on
+  Wayland.
+
+## 10. Backlog / open decisions
+
+| Item | Status | Needs |
+|---|---|---|
+| Commit the Pro-locked-reports fix | Staged, message in `.git/COMMIT_MSG_locked_reports` | User runs `git commit -F` |
+| **Web frontend** | Discussing. Proposal: Svelte + TypeScript + Vite SPA, built to static files served by FastAPI at `/`; types generated from `/openapi.json` (`openapi-typescript`); Apache ECharts (timeline zoom, hour×weekday heatmap, top-N bars); screens: Overview, Listening, Library, Loved/Charts/Reports, Collection control, Export. Alternatives weighed: Jinja2+HTMX (no Node), React, Streamlit/NiceGUI (rejected: heavy). | User answers: localhost only vs phone/LAN (token login)? Node build step OK? Commit built assets? User switcher (emc298 + Y2K_Ends)? |
+| Y2K_Ends full scrobble history | 40-page sample run (run 3) started; rest ≈ 3,700 pages ≈ 1 day | User go-ahead; resume with `collect Y2K_Ends --mode full --steps scrobbles` |
+| Fix live-run recovery (trap 1) | Not started | Small; no schema change if based on `updated_at` |
+| Delete `.venv.old-nosqlite` | Leftover, gitignored | User OK |
+| Non-editable install support | Out of scope (checkout-based app) | Only if packaging is wanted |
+
+## 11. Guidance for orchestrating agents
+
+* **Split along the package seams**: parsers (fixture-driven), collector (fake-site-driven),
+  API (TestClient), browser (live, rare). Frontend work only needs the API contract.
+* **Agents must not run live collections** unless the task is explicitly about live behaviour;
+  then cap with `--max-pages` and check the cooldown first (`cooldown_state(settings)`).
+* Never run two collections at once, and see trap 1 before touching the real DB from tests.
+* Give agents the rules in §2 verbatim; require the §8 checklist in every report.
+* Ask the user — don't decide — on: breaking API/schema changes, removing features, live
+  multi-hour runs, anything touching credentials, commits.
+* History of decisions: `docs/IMPLEMENTATION_REPORT.md` (0.2.0 QA pass, 12 fixed defects);
+  0.3.0 debloat removed fingerprint/session diagnostics, selenium-stealth, xvfb, proxy/TZ
+  settings, docs/API.md, 6 audit checks, CSV/NDJSON exports and per-page events.
