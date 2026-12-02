@@ -3,6 +3,7 @@ or a ``.env`` file in the project root."""
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -11,6 +12,16 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
+
+# A Last.fm profile name as the API and the desktop app accept it.
+USERNAME_PATTERN = r"^[A-Za-z0-9_\-]+$"
+USERNAME_MAX_LENGTH = 64
+
+
+def is_valid_username(name: object) -> bool:
+    """1-64 characters from USERNAME_PATTERN (the same rule as the API's StartRequest)."""
+    return (isinstance(name, str) and 1 <= len(name) <= USERNAME_MAX_LENGTH
+            and re.fullmatch(USERNAME_PATTERN, name) is not None)
 
 
 class Settings(BaseSettings):

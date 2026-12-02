@@ -1,6 +1,7 @@
 """Collection runs against the fake site: full, incremental, pause on CAPTCHA, stop, resume."""
 
 import fcntl
+import os
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -308,6 +309,89 @@ def test_collector_lock_is_released_when_the_launch_fails(session_factory, site,
     with pytest.raises(LookupError):
         m.resume(999)                                                    # fails after taking the lock
     assert not CollectorLock(settings.collector_lock_file).held_elsewhere()
+
+
+def test_holder_pid_names_the_holder_without_taking_the_lock(settings):
+    holder = CollectorLock(settings.collector_lock_file)
+    probe = CollectorLock(settings.collector_lock_file)
+    assert probe.holder_pid() is None                                    # no file yet
+    assert holder.acquire()
+    try:
+        assert probe.holder_pid() == os.getpid()
+        assert probe.holder_pid() == os.getpid()                         # asking twice changes nothing
+        assert holder.held and not probe.held
+        assert not CollectorLock(settings.collector_lock_file).acquire()  # still exclusively held
+    finally:
+        holder.release()
+    assert settings.collector_lock_file.exists()
+    assert probe.holder_pid() is None                                    # free again
+    assert holder.acquire()
+    holder.release()
+
+
+def test_holder_pid_sees_a_plain_flock_and_survives_unreadable_proc_locks(settings, lock_held_elsewhere,
+                                                                          monkeypatch):
+    lock = CollectorLock(settings.collector_lock_file)
+    assert lock.holder_pid() == os.getpid()
+    real_open = open
+
+    def no_proc_locks(path, *a, **kw):
+        if str(path) == "/proc/locks":
+            raise PermissionError(path)
+        return real_open(path, *a, **kw)
+
+    monkeypatch.setattr("builtins.open", no_proc_locks)
+    assert lock.holder_pid() is None
+
+
+def test_recover_returns_how_many_runs_it_stopped(session_factory, site, settings):
+    run_id = collector(session_factory, site, settings).create_run("alice", "full")
+    with session_factory() as s:
+        s.get(CollectionRun, run_id).status = "running"
+        s.commit()
+    m = CollectionManager(session_factory, lambda: CallableFetcher(site.fetch), settings, recover=False)
+    other = CollectorLock(settings.collector_lock_file)
+    assert other.acquire()
+    try:
+        assert m.recover() == 0                                          # another process is live
+    finally:
+        other.release()
+    with session_factory() as s:
+        assert s.get(CollectionRun, run_id).status == "running"
+    assert m.recover() == 1
+    assert m.recover() == 0
+    with session_factory() as s:
+        assert s.get(CollectionRun, run_id).status == "stopped"
+
+
+def test_max_pages_caps_only_that_run(session_factory, site, settings):
+    m = CollectionManager(session_factory, lambda: CallableFetcher(site.fetch), settings)
+    with pytest.raises(ValueError):
+        m.start("alice", "full", max_pages=0)
+    run_id, _ = m.start("alice", "full", max_pages=2)
+    assert m.wait(10)
+    with session_factory() as s:
+        run = s.get(CollectionRun, run_id)
+        assert run.status == "paused" and run.pause_reason == "page budget of 2 reached"
+        assert run.pages_fetched == 2
+    assert len(site.requests) == 2
+    assert m.settings is settings and settings.max_pages_per_run is None
+    # The budget counts the run's pages across resumes: one more page, then it pauses again.
+    m.resume(run_id, max_pages=3)
+    assert m.wait(10)
+    with session_factory() as s:
+        assert s.get(CollectionRun, run_id).status == "paused"
+    assert len(site.requests) == 3
+    # Without max_pages nothing is capped any more.
+    m.resume(run_id)
+    assert m.wait(10)
+    assert m.status()["run"]["status"] == "completed"
+    again, resumed = m.start("alice", "full", resume_unfinished=False)
+    assert not resumed
+    assert m.wait(10)
+    with session_factory() as s:
+        assert s.get(CollectionRun, again).status == "completed"
+        assert s.get(CollectionRun, again).pages_fetched > 3
 
 
 # --------------------------------------------------------------------------- manager (background thread)

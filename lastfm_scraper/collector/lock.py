@@ -56,6 +56,46 @@ class CollectorLock:
         finally:
             os.close(fd)
 
+    def holder_pid(self) -> int | None:
+        """PID of the process holding the lock (this one included), or None. Never takes the lock.
+
+        Read from ``/proc/locks``: the entry whose device and inode are the lock file's. On btrfs
+        ``stat`` reports a per-subvolume device that ``/proc/locks`` doesn't use, so an entry that
+        matches only by inode counts when its PID is the one the holder wrote into the file.
+        None if the file is missing or ``/proc/locks`` can't be read."""
+        try:
+            st = os.stat(self.path)
+            with open("/proc/locks", encoding="ascii", errors="replace") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return None
+        dev = (os.major(st.st_dev), os.minor(st.st_dev))
+        inode_only: list[int] = []
+        for line in lines:
+            parts = line.split()
+            # "1: FLOCK  ADVISORY  WRITE 4211 00:2e:123456 0 EOF"; blocked waiters have "->" after the number
+            if len(parts) < 6 or parts[1] != "FLOCK":
+                continue
+            try:
+                pid = int(parts[4])
+                major, minor, ino = parts[5].split(":")
+                entry_dev, entry_ino = (int(major, 16), int(minor, 16)), int(ino)
+            except ValueError:
+                continue
+            if entry_ino != st.st_ino or pid <= 0:
+                continue
+            if entry_dev == dev:
+                return pid
+            inode_only.append(pid)
+        if inode_only:
+            try:
+                written = int(self.path.read_text(encoding="ascii").strip() or 0)
+            except (OSError, ValueError):
+                return None
+            if written in inode_only:
+                return written
+        return None
+
     def held_elsewhere(self) -> bool:
         """True if another holder (another process, or another open of the file) has the lock."""
         if self._fd is not None:

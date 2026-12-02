@@ -34,7 +34,7 @@ class CollectionManager:
         self._run_id: int | None = None
         self._process_lock = CollectorLock(self.settings.collector_lock_file)
         if recover:
-            self._recover()
+            self.recover()
 
     # ------------------------------------------------------------------ control
 
@@ -46,12 +46,20 @@ class CollectionManager:
     def is_running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
+    @property
+    def stop_requested(self) -> bool:
+        """A stop was requested and the run hasn't ended yet."""
+        return self._stop.is_set() and self.is_running
+
     def start(self, username: str, mode: str = "incremental", steps: list[str] | None = None,
-              resume_unfinished: bool = True) -> tuple[int, bool]:
+              resume_unfinished: bool = True, max_pages: int | None = None) -> tuple[int, bool]:
         """Start a run for ``username``; returns (run_id, resumed).
 
         With ``resume_unfinished`` a paused/stopped/failed run of the same mode is continued
-        instead of starting over, so its checkpoint isn't wasted."""
+        instead of starting over, so its checkpoint isn't wasted. ``max_pages`` sets the page
+        budget for this run only (see ``Settings.max_pages_per_run``; it counts the run's pages
+        across resumes)."""
+        run_settings = self._settings_for(max_pages)
         with self._lock:
             self._ensure_idle()
             self._acquire_process_lock()
@@ -65,13 +73,15 @@ class CollectionManager:
                             run_id, resumed = prior.id, True
                 if run_id is None:
                     run_id = collector.create_run(username, mode, steps)
-                self._launch(run_id)
+                self._launch(run_id, run_settings)
             except BaseException:
                 self._process_lock.release()
                 raise
             return run_id, resumed
 
-    def resume(self, run_id: int) -> int:
+    def resume(self, run_id: int, max_pages: int | None = None) -> int:
+        """Resume a paused/stopped/failed run; ``max_pages`` as in :meth:`start`."""
+        run_settings = self._settings_for(max_pages)
         with self._lock:
             self._ensure_idle()
             self._acquire_process_lock()
@@ -82,7 +92,7 @@ class CollectionManager:
                         raise LookupError(f"no run {run_id}")
                     if run.status not in RESUMABLE:
                         raise ValueError(f"run {run_id} is {run.status}; only {', '.join(RESUMABLE)} runs can be resumed")
-                self._launch(run_id)
+                self._launch(run_id, run_settings)
             except BaseException:
                 self._process_lock.release()
                 raise
@@ -125,7 +135,7 @@ class CollectionManager:
                                   "url": ev.url}
             return {
                 "running": self.is_running,
-                "stop_requested": self._stop.is_set() and self.is_running,
+                "stop_requested": self.stop_requested,
                 "run": _run_summary(run) if run is not None else None,
                 "last_event": last_event,
             }
@@ -142,27 +152,38 @@ class CollectionManager:
             raise CollectionBusyError(f"another process is collecting ({self._process_lock.path} is locked); "
                                       "stop it first")
 
-    def _recover(self) -> None:
-        """Mark runs left 'running' by a dead process as stopped, unless another process is live."""
+    def recover(self) -> int:
+        """Mark runs left 'running' by a dead process as stopped, unless another process is live.
+
+        Returns how many runs were marked stopped (0 when another process holds the lock)."""
         if not self._process_lock.acquire():
             log.info("A collection is live in another process (%s is locked); leaving its run as it is",
                      self._process_lock.path)
-            return
+            return 0
         try:
             n = recover_interrupted(self.session_factory)
         finally:
             self._process_lock.release()
         if n:
             log.warning("Marked %d interrupted run(s) as stopped; resume them explicitly", n)
+        return n
 
-    def _launch(self, run_id: int) -> None:
+    def _settings_for(self, max_pages: int | None) -> Settings:
+        """Settings for one run: the manager's own, or a copy with that run's page budget."""
+        if max_pages is None:
+            return self.settings
+        if max_pages < 1:
+            raise ValueError("max_pages must be at least 1")
+        return self.settings.model_copy(update={"max_pages_per_run": max_pages})
+
+    def _launch(self, run_id: int, settings: Settings) -> None:
         self._stop = threading.Event()
         self._run_id = run_id
-        self._thread = threading.Thread(target=self._worker, args=(run_id, self._stop),
+        self._thread = threading.Thread(target=self._worker, args=(run_id, self._stop, settings),
                                         name=f"collector-run-{run_id}", daemon=True)
         self._thread.start()
 
-    def _worker(self, run_id: int, stop: threading.Event) -> None:
+    def _worker(self, run_id: int, stop: threading.Event, settings: Settings) -> None:
         fetcher = None
         try:
             try:
@@ -171,7 +192,7 @@ class CollectionManager:
                 log.exception("Could not create a fetcher for run %s", run_id)
                 self._mark_failed(run_id, f"could not start the fetcher: {type(exc).__name__}: {exc}")
                 return
-            Collector(self.session_factory, fetcher, self.settings, stop).run(run_id)
+            Collector(self.session_factory, fetcher, settings, stop).run(run_id)
         except Exception:  # noqa: BLE001 - the collector records its own failures; this is a last resort
             log.exception("Collector thread for run %s crashed", run_id)
         finally:

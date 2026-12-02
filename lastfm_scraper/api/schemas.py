@@ -7,6 +7,8 @@ from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from lastfm_scraper.config import USERNAME_MAX_LENGTH, USERNAME_PATTERN
+
 T = TypeVar("T")
 
 
@@ -227,7 +229,7 @@ class HourPoint(BaseModel):
 # --------------------------------------------------------------------------- collection
 
 class StartRequest(BaseModel):
-    username: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
+    username: str = Field(..., min_length=1, max_length=USERNAME_MAX_LENGTH, pattern=USERNAME_PATTERN)
     mode: Literal["full", "incremental"] = "incremental"
     steps: list[Literal["profile", "scrobbles", "loved", "charts", "reports", "tags"]] | None = None
     resume_unfinished: bool = Field(True, description="continue a paused/stopped/failed run of the same mode")
