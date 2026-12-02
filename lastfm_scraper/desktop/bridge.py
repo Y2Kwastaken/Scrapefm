@@ -10,12 +10,27 @@ from __future__ import annotations
 import logging
 import sys
 
-from PySide6.QtCore import QAbstractListModel, QByteArray, QModelIndex, QObject, QProcess, Property, Qt, Signal, Slot
+from pathlib import Path
+
+from PySide6.QtCore import (
+    QAbstractListModel,
+    QByteArray,
+    QModelIndex,
+    QObject,
+    QProcess,
+    Property,
+    Qt,
+    QUrl,
+    Signal,
+    Slot,
+)
+from PySide6.QtGui import QImage
 from PySide6.QtQml import QJSEngine, QmlElement, QmlSingleton, QmlUncreatable
 
 from lastfm_scraper.collector.collector import ALL_STEPS, MODES
 from lastfm_scraper.config import is_valid_username
 from lastfm_scraper.desktop import integration
+from lastfm_scraper.desktop.overview import BUCKETS, RANGES
 
 log = logging.getLogger(__name__)
 
@@ -371,3 +386,263 @@ class Autostart(QObject):
         return self._enabled
 
     enabled = Property(bool, _get_enabled, notify=enabledChanged)
+
+
+# --------------------------------------------------------------------------- Overview
+
+def qt_is_image(data: bytes) -> bool:
+    """The image cache's check that a download is a picture Qt can show (thread-safe: QImage only)."""
+    return not QImage.fromData(data).isNull()
+
+
+class _ImageRowsModel(_ListModel):
+    """Rows with an ``image`` (a file URL, "" until one is cached) and, outside the roles, their
+    image ``candidates`` in fallback order: the first is the one being tried."""
+
+    @Slot(list)
+    def replace(self, rows: list) -> None:
+        self.beginResetModel()
+        self._rows = [dict(r, candidates=list(r.get("candidates") or []), image=r.get("image") or "") for r in rows]
+        self.endResetModel()
+
+    def wanted(self) -> list[str]:
+        """The URL each row without an image is waiting for."""
+        return [r["candidates"][0] for r in self._rows if not r["image"] and r["candidates"]]
+
+    def set_image(self, url: str, file_url: str) -> list[int]:
+        """Show ``file_url`` in the rows trying ``url``; the rows changed."""
+        role = Qt.ItemDataRole.UserRole + self.KEYS.index("image")
+        changed = []
+        for i, r in enumerate(self._rows):
+            if r["candidates"][:1] == [url] and r["image"] != file_url:
+                r["image"] = file_url
+                changed.append(i)
+                self.dataChanged.emit(self.index(i), self.index(i), [role])
+        return changed
+
+    def drop(self, url: str) -> list[str]:
+        """``url`` failed: the rows trying it move on to their next candidate (returned)."""
+        nxt = []
+        for r in self._rows:
+            if not r["image"] and r["candidates"][:1] == [url]:
+                r["candidates"].pop(0)
+                if r["candidates"]:
+                    nxt.append(r["candidates"][0])
+        return nxt
+
+
+@QmlElement
+@QmlUncreatable("TopArtistsModel comes from Overview.artists")
+class TopArtistsModel(_ImageRowsModel):
+    KEYS = ("rank", "name", "plays", "fraction", "image")
+
+
+@QmlElement
+@QmlUncreatable("TopTracksModel comes from Overview.tracks")
+class TopTracksModel(_ImageRowsModel):
+    KEYS = ("rank", "name", "artist", "plays", "image")
+
+
+def _result(type_, key: str, default, notify: Signal) -> Property:
+    return Property(type_, lambda self: self._data.get(key, default), notify=notify)
+
+
+@QmlElement
+@QmlSingleton
+class Overview(QObject):
+    """The Overview screen for QML (``Overview.scrobbles``, ``Overview.timeline``, ...).
+
+    Selection (profile, range, bucket) lives here; the first query waits until the page is shown
+    (:meth:`setShown`), and so do image downloads. Results come from ``OverviewWorker`` (queued);
+    a result for an older selection is dropped. Images: ``request_image`` hands URLs to the
+    downloader, whose answers come back through :attr:`imageFinished` (queued)."""
+
+    instance: Overview | None = None
+
+    profilesChanged = Signal()
+    selectionChanged = Signal()
+    resultChanged = Signal()
+    heroImageChanged = Signal()
+    selectRequested = Signal(str, str, str)     # profile, range, bucket ("" = by span); to OverviewWorker.select
+    imageFinished = Signal(str, str)            # url, file URL ("" = failed); from the download thread
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._profiles: list[dict] = []
+        self._profile = ""
+        self._range = "all"
+        self._bucket = ""                   # requested: "" = the worker picks by span
+        self._requested: tuple | None = None
+        self._loading = False
+        self._shown = False
+        self._data: dict = {}
+        self._artists = TopArtistsModel(self)
+        self._tracks = TopTracksModel(self)
+        self.request_image = lambda url: None   # the app sets the downloader's request
+        self.imageFinished.connect(self._image_finished, Qt.ConnectionType.QueuedConnection)
+
+    @staticmethod
+    def create(engine: QJSEngine) -> Overview:
+        if Overview.instance is None:
+            Overview.instance = Overview()
+        QJSEngine.setObjectOwnership(Overview.instance, QJSEngine.ObjectOwnership.CppOwnership)
+        return Overview.instance
+
+    def attach(self, worker: QObject, backend: QObject) -> None:
+        """Wire to an OverviewWorker and its BackendWorker (both on the backend thread: queued)."""
+        backend.profilesReady.connect(self.setProfiles)
+        worker.resultReady.connect(self.applyResult)
+        self.selectRequested.connect(worker.select)
+
+    def deliver_image(self, url: str, path: Path | None) -> None:
+        """The downloader's result callback (any thread)."""
+        self.imageFinished.emit(url, QUrl.fromLocalFile(str(path)).toString() if path else "")
+
+    # ------------------------------------------------------------------ from the worker
+
+    @Slot(list)
+    def setProfiles(self, profiles: list) -> None:
+        self._profiles = [dict(p) for p in profiles]
+        names = [p["username"] for p in self._profiles]
+        if self._profile not in names:
+            # The most recently collected profile (the one a run just updated), else the first.
+            ranked = sorted(self._profiles, key=lambda p: (-(p.get("lastCollected") or 0), p["username"].lower()))
+            self._profile = ranked[0]["username"] if ranked else ""
+            self._bucket = ""
+            self.selectionChanged.emit()
+        self.profilesChanged.emit()
+        self._request()
+
+    @Slot(dict)
+    def applyResult(self, result: dict) -> None:
+        if tuple(result.get("request") or ()) != self._requested:
+            return                          # an older selection's
+        self._loading = False
+        self._data = dict(result)
+        self._artists.replace(result.get("artists") or [])
+        self._tracks.replace(result.get("tracks") or [])
+        self.resultChanged.emit()
+        self.heroImageChanged.emit()
+        self.selectionChanged.emit()        # the bucket may have been picked by span
+        self._request_images()
+
+    @Slot(str, str)
+    def _image_finished(self, url: str, file_url: str) -> None:
+        if file_url:
+            if 0 in self._artists.set_image(url, file_url):
+                self.heroImageChanged.emit()
+            self._tracks.set_image(url, file_url)
+        elif self._shown:
+            for nxt in dict.fromkeys(self._artists.drop(url) + self._tracks.drop(url)):
+                self.request_image(nxt)
+
+    # ------------------------------------------------------------------ from QML
+
+    @Slot(str)
+    def setProfile(self, name: str) -> None:
+        if name != self._profile and name in [p["username"] for p in self._profiles]:
+            self._profile, self._bucket = name, ""
+            self.selectionChanged.emit()
+            self.profilesChanged.emit()     # "Data as of" follows the profile
+            self._request()
+
+    @Slot(str)
+    def setRange(self, key: str) -> None:
+        if key in RANGES and key != self._range:
+            self._range, self._bucket = key, ""
+            self.selectionChanged.emit()
+            self._request()
+
+    @Slot(str)
+    def setBucket(self, bucket: str) -> None:
+        if bucket in BUCKETS and bucket != self._get_bucket():
+            self._bucket = bucket
+            self.selectionChanged.emit()
+            self._request()
+
+    @Slot(bool)
+    def setShown(self, shown: bool) -> None:
+        """The page is on screen: query (the first time) and fetch the images it shows."""
+        if shown != self._shown:
+            self._shown = shown
+            self._request_images()          # shown again: what the last result still waits for
+            self._request()
+
+    def _request(self) -> None:
+        if not self._shown or not self._profile:
+            return
+        key = (self._profile, self._range, self._bucket)
+        if key == self._requested:
+            return
+        self._requested = key
+        self._loading = True
+        self.resultChanged.emit()
+        self.selectRequested.emit(*key)
+
+    def _request_images(self) -> None:
+        if self._shown and self._data:
+            for url in dict.fromkeys(self._artists.wanted() + self._tracks.wanted()):
+                self.request_image(url)
+
+    # ------------------------------------------------------------------ properties
+
+    def _profile_meta(self) -> dict:
+        return next((p for p in self._profiles if p["username"] == self._profile), {})
+
+    def _get_profiles(self) -> list[str]:
+        return [p["username"] for p in self._profiles]
+
+    def _get_profile(self) -> str:
+        return self._profile
+
+    def _get_range(self) -> str:
+        return self._range
+
+    def _get_bucket(self) -> str:
+        """The bucket shown: the requested one, or the one the worker picked by span."""
+        return self._bucket or self._data.get("bucket") or "day"
+
+    def _get_ready(self) -> bool:
+        return bool(self._data) and not self._data.get("error")
+
+    def _get_loading(self) -> bool:
+        return self._loading
+
+    def _get_hero_image(self) -> str:
+        rows = self._artists._rows
+        return rows[0]["image"] if rows else ""
+
+    def _get_artists(self) -> TopArtistsModel:
+        return self._artists
+
+    def _get_tracks(self) -> TopTracksModel:
+        return self._tracks
+
+    profiles = Property("QStringList", _get_profiles, notify=profilesChanged)
+    asOf = Property(float, lambda self: float(self._profile_meta().get("lastCollected") or 0.0),
+                    notify=profilesChanged)    # epoch ms of the profile's last collection; 0 = never
+    stored = Property(int, lambda self: int(self._profile_meta().get("stored", 0)), notify=profilesChanged)
+    total = Property(int, lambda self: int(self._profile_meta().get("total", -1)), notify=profilesChanged)
+    profile = Property(str, _get_profile, notify=selectionChanged)
+    range = Property(str, _get_range, notify=selectionChanged)     # a RANGES entry
+    bucket = Property(str, _get_bucket, notify=selectionChanged)   # a BUCKETS entry
+    ready = Property(bool, _get_ready, notify=resultChanged)
+    loading = Property(bool, _get_loading, notify=resultChanged)
+    heroImage = Property(str, _get_hero_image, notify=heroImageChanged)
+    artists = Property(QObject, _get_artists, constant=True)
+    tracks = Property(QObject, _get_tracks, constant=True)
+
+    error = _result(str, "error", "", resultChanged)
+    scrobbles = _result(int, "scrobbles", 0, resultChanged)
+    artistCount = _result(int, "artistCount", 0, resultChanged)
+    albumCount = _result(int, "albumCount", 0, resultChanged)
+    trackCount = _result(int, "trackCount", 0, resultChanged)
+    dailyAverage = _result(float, "dailyAverage", -1.0, resultChanged)   # -1 = no plays
+    coverage = _result(float, "coverage", -1.0, resultChanged)           # % of the profile's Last.fm total; -1 = unknown
+    heroName = _result(str, "heroName", "", resultChanged)               # "" = no plays in the range
+    heroPlays = _result(int, "heroPlays", 0, resultChanged)
+    heroShare = _result(float, "heroShare", 0.0, resultChanged)          # percent of the range's scrobbles
+    heroTrack = _result(str, "heroTrack", "", resultChanged)
+    heroTrackPlays = _result(int, "heroTrackPlays", 0, resultChanged)
+    timeline = _result("QVariantList", "timeline", [], resultChanged)    # [{t: epoch ms of the bucket start, count}]
+    hours = _result("QVariantList", "hours", [], resultChanged)          # 24 counts, local time

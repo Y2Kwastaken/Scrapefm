@@ -1,0 +1,222 @@
+"""Qt-free data for the desktop app's Overview screen (tiles, hero, top 5s, timeline, clock).
+
+Reuses the API's query builders (:mod:`lastfm_scraper.api.services`, no FastAPI import). Dates
+are bucketed in the machine's local timezone: the app shows the listener's day as this desktop
+sees it. :func:`overview` returns plain data; the backend thread sends it to QML.
+
+Images are the stored ``artists.image_url`` / ``albums.image_url`` (see :mod:`images`): each row
+carries its candidate URLs in fallback order (artist photo, then that artist's most-played album
+cover; a track's most-played album cover; each at 300x300, then at its stored size); QML falls
+back to a monogram when none loads.
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime, timedelta, timezone, tzinfo
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from lastfm_scraper.api import services
+from lastfm_scraper.daterange import DateRange
+from lastfm_scraper.db import Album, Artist, Scrobble, Track, User
+from lastfm_scraper.desktop import images
+
+RANGES = ("all", "12m", "30d", "7d")           # All stored | Last 12 months | Last 30 days | Last 7 days
+RANGE_DAYS = {"12m": 365, "30d": 30, "7d": 7}
+BUCKETS = ("day", "week", "month", "year")
+TOP_N = 5
+ALBUM_CANDIDATES = 10       # most-played albums looked at for a cover (some have none or the blank one)
+
+
+def local_tz() -> tzinfo:
+    """This machine's timezone with its DST rules: ``$TZ`` if it names a zone, else /etc/localtime,
+    else the current fixed offset."""
+    name = os.environ.get("TZ", "").lstrip(":")
+    if name:
+        try:
+            return ZoneInfo(name)
+        except (ValueError, OSError, KeyError):     # ZoneInfoNotFoundError is a KeyError
+            pass
+    try:
+        with open("/etc/localtime", "rb") as f:
+            return ZoneInfo.from_file(f, key="localtime")
+    except (OSError, ValueError):
+        return datetime.now().astimezone().tzinfo or timezone.utc
+
+
+def date_range(range_key: str, tz: tzinfo, now: datetime | None = None) -> DateRange:
+    """``all``: no bounds. ``7d``/``30d``/``12m``: the last 7/30/365 calendar days in ``tz``, today
+    included (from local midnight N-1 days ago up to the next local midnight)."""
+    if range_key not in RANGES:
+        raise ValueError(f"range must be one of {RANGES}")
+    if range_key == "all":
+        return DateRange(None, None)
+    today = (now or datetime.now(timezone.utc)).astimezone(tz).date()
+    start = today - timedelta(days=RANGE_DAYS[range_key] - 1)
+    end = today + timedelta(days=1)
+    return DateRange(_midnight(start, tz), _midnight(end, tz))
+
+
+def default_bucket(span: timedelta) -> str:
+    """The timeline's bucket for a span: up to ~3 months by day, up to 2 years by week, else by month."""
+    if span <= timedelta(days=92):
+        return "day"
+    if span <= timedelta(days=731):
+        return "week"
+    return "month"
+
+
+def overview(session: Session, username: str, range_key: str, bucket: str = "", *, tz: tzinfo,
+             now: datetime | None = None) -> dict | None:
+    """Everything the Overview screen shows for one profile and range, or None for an unknown profile.
+
+    ``bucket`` "" picks :func:`default_bucket` for the range's span; :func:`rebucket` switches it
+    later without a query (the plays are counted per local day once, then rolled up). Image
+    candidates are usable Last.fm CDN URLs only (see :func:`images.variants`)."""
+    if bucket not in ("", *BUCKETS):
+        raise ValueError(f"bucket must be one of {BUCKETS}")
+    user = session.scalar(select(User).where(User.username_key == username.lower()))
+    if user is None:
+        return None
+    rng = date_range(range_key, tz, now)
+    summary = services.summary(session, user, rng)
+    stored = session.scalar(select(func.count()).select_from(Scrobble).where(Scrobble.user_id == user.id)) or 0
+
+    artists = _top(session, services.artists_query(user, rng), TOP_N)
+    tracks = _top(session, services.tracks_query(user, rng), TOP_N)
+    top_plays = artists[0]["scrobbles"] if artists else 0
+    artist_rows = [{"rank": i, "name": a["name"], "plays": a["scrobbles"],
+                    "fraction": a["scrobbles"] / top_plays if top_plays else 0.0,
+                    "candidates": _artist_images(session, user, rng, a["id"])}
+                   for i, a in enumerate(artists, 1)]
+    track_rows = [{"rank": i, "name": t["name"], "artist": t["artist"] or "", "plays": t["scrobbles"],
+                   "candidates": _track_images(session, user, rng, t["id"])}
+                  for i, t in enumerate(tracks, 1)]
+
+    hero = None
+    if artists:
+        top = artists[0]
+        best = _top(session, services.tracks_query(user, rng, artist=top["name"]), 1)
+        hero = {"name": top["name"], "plays": top["scrobbles"],
+                "share": 100.0 * top["scrobbles"] / summary["scrobbles"] if summary["scrobbles"] else 0.0,
+                "track": best[0]["name"] if best else "", "trackPlays": best[0]["scrobbles"] if best else 0,
+                "candidates": artist_rows[0]["candidates"]}
+
+    lo, hi = _span(rng, summary, tz)
+    days = [(p["start"], p["scrobbles"]) for p in services.timeline(session, user, rng, "day", tz)["points"]]
+    hours = [h["scrobbles"] for h in services.hours(session, user, rng, tz)]
+
+    data = {
+        "profile": user.username, "range": range_key, "bucket": "",
+        "stored": stored, "total": user.total_scrobbles,
+        "tiles": {"scrobbles": summary["scrobbles"], "artists": summary["artists"], "albums": summary["albums"],
+                  "tracks": summary["tracks"], "dailyAverage": summary["daily_average"],
+                  "coverage": 100.0 * stored / user.total_scrobbles if user.total_scrobbles else None},
+        "hero": hero, "artists": artist_rows, "tracks": track_rows,
+        "timeline": [], "hours": hours,
+        "days": days, "span": (lo, hi),        # for rebucket()
+    }
+    return rebucket(data, bucket)
+
+
+def rebucket(data: dict, bucket: str = "") -> dict:
+    """``data`` with its timeline in ``bucket`` ("": by the span, see :func:`default_bucket`)."""
+    if bucket not in ("", *BUCKETS):
+        raise ValueError(f"bucket must be one of {BUCKETS}")
+    lo, hi = data["span"]
+    chosen = bucket or (default_bucket(hi - lo) if lo is not None else "day")
+    return dict(data, bucket=chosen, timeline=_timeline(data["days"], chosen, lo, hi))
+
+
+# --------------------------------------------------------------------------- helpers
+
+def _midnight(day, tz: tzinfo) -> datetime:
+    return datetime(day.year, day.month, day.day, tzinfo=tz).astimezone(timezone.utc)
+
+
+def _top(session: Session, query_and_sorts, n: int) -> list[dict]:
+    stmt, sorts = query_and_sorts
+    rows = session.execute(stmt.order_by(sorts["scrobbles"].desc(), sorts["name"].asc()).limit(n))
+    return [services.aggregate_row(r) for r in rows]
+
+
+def _first_usable(urls) -> list[str]:
+    """The candidates of the first usable URL (see :func:`images.variants`), or []."""
+    for url in urls:
+        if found := images.variants(url):
+            return found
+    return []
+
+
+def _album_cover(session: Session, user: User, rng: DateRange, condition) -> list[str]:
+    """The cover of the most-played album (with a usable image) among the user's scrobbles matching ``condition``."""
+    n = func.count(Scrobble.id)
+    stmt = (select(Album.image_url, n).select_from(Scrobble).join(Album, Scrobble.album_id == Album.id)
+            .where(Scrobble.user_id == user.id, condition, Album.image_url.is_not(None))
+            .group_by(Album.id, Album.image_url).order_by(n.desc(), Album.id).limit(ALBUM_CANDIDATES))
+    return _first_usable(url for url, _ in session.execute(rng.apply(stmt, Scrobble.played_at)))
+
+
+def _artist_images(session: Session, user: User, rng: DateRange, artist_id: int) -> list[str]:
+    """Artist photo, then the artist's most-played album cover (by the scrobbled track's artist)."""
+    photo = _first_usable([session.scalar(select(Artist.image_url).where(Artist.id == artist_id))])
+    tracks = select(Track.id).where(Track.artist_id == artist_id)
+    cover = _album_cover(session, user, rng, Scrobble.track_id.in_(tracks))
+    return list(dict.fromkeys(photo + cover))
+
+
+def _track_images(session: Session, user: User, rng: DateRange, track_id: int) -> list[str]:
+    return _album_cover(session, user, rng, Scrobble.track_id == track_id)
+
+
+def _span(rng: DateRange, summary: dict, tz: tzinfo) -> tuple[datetime | None, datetime | None]:
+    """The timeline's first and last instant: the range's days, or the stored plays for "all"."""
+    if rng.start is not None:
+        return rng.start.astimezone(tz), (rng.end - timedelta(microseconds=1)).astimezone(tz)
+    if summary["first_played"] is None:
+        return None, None
+    return summary["first_played"].astimezone(tz), summary["last_played"].astimezone(tz)
+
+
+def bucket_start(dt: datetime, bucket: str) -> datetime:
+    """The start of ``dt``'s bucket, in ``dt``'s timezone (weeks start on Monday, like the API's)."""
+    day = dt.replace(hour=0, minute=0, second=0, microsecond=0)
+    if bucket == "day":
+        return day
+    if bucket == "week":
+        return day - timedelta(days=day.weekday())
+    if bucket == "month":
+        return day.replace(day=1)
+    return day.replace(month=1, day=1)
+
+
+def next_bucket(start: datetime, bucket: str) -> datetime:
+    if bucket == "day":
+        return start + timedelta(days=1)            # wall-clock arithmetic: stays at local midnight over DST
+    if bucket == "week":
+        return start + timedelta(days=7)
+    if bucket == "month":
+        return start.replace(year=start.year + start.month // 12, month=start.month % 12 + 1)
+    return start.replace(year=start.year + 1)
+
+
+def _timeline(days: list[tuple[datetime, int]], bucket: str, lo: datetime | None,
+              hi: datetime | None) -> list[dict]:
+    """Every bucket from ``lo`` to ``hi`` (empty ones as 0), rolled up from per-day counts (local
+    midnights): ``{"t": epoch ms of the bucket's start, "count"}``."""
+    if lo is None:
+        return []
+    counts: dict[float, int] = {}
+    for start, n in days:
+        key = bucket_start(start, bucket).timestamp()
+        counts[key] = counts.get(key, 0) + n
+    out = []
+    cur, last = bucket_start(lo, bucket), bucket_start(hi, bucket)
+    while cur <= last:
+        ts = cur.timestamp()
+        out.append({"t": ts * 1000, "count": counts.get(ts, 0)})
+        cur = next_bucket(cur, bucket)
+    return out

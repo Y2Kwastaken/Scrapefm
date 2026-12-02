@@ -51,6 +51,7 @@ def settings(tmp_path):
         profile_dir=tmp_path / "chrome-profile",       # never the real one (the app reads its SingletonLock)
         collector_lock_file=tmp_path / "collector.lock",
         debug_dump_dir=None,
+        image_cache_dir=tmp_path / "images",          # never data/images
         auto_login=False,
         fetch_retries=2,
         fetch_retry_backoff=0,

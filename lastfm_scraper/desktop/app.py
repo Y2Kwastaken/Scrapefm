@@ -24,9 +24,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from lastfm_scraper import __version__
 from lastfm_scraper.collector import Fetcher
 from lastfm_scraper.config import Settings, get_settings
-from lastfm_scraper.desktop import bridge, integration
+from lastfm_scraper.desktop import bridge, images, integration
 from lastfm_scraper.desktop.tray import TrayController
-from lastfm_scraper.desktop.worker import BackendWorker, start_backend, stop_backend
+from lastfm_scraper.desktop.worker import BackendWorker, OverviewWorker, start_backend, stop_backend
 
 log = logging.getLogger(__name__)
 
@@ -56,12 +56,13 @@ def create_application(argv: list[str]) -> QApplication:
 
 
 def load_window(engine: QQmlApplicationEngine, collection: bridge.Collection, visible: bool = True,
-                autostart: bridge.Autostart | None = None) -> bool:
-    """Load Main.qml with ``collection`` as the ``LastfmScrape.Collection`` singleton and ``autostart``
-    (default: a new one) as ``Autostart`` (the ``Theme`` singleton reads its choice from QSettings).
-    False if QML failed to load."""
+                autostart: bridge.Autostart | None = None, overview: bridge.Overview | None = None) -> bool:
+    """Load Main.qml with ``collection`` as the ``LastfmScrape.Collection`` singleton, ``autostart``
+    and ``overview`` (default: new ones) as ``Autostart`` and ``Overview`` (the ``Theme`` singleton
+    reads its choice from QSettings). False if QML failed to load."""
     bridge.Collection.instance = collection
     bridge.Autostart.instance = autostart if autostart is not None else bridge.Autostart()
+    bridge.Overview.instance = overview if overview is not None else bridge.Overview()
     engine.setInitialProperties({"visible": visible})
     engine.load(QUrl.fromLocalFile(str(MAIN_QML)))
     return bool(engine.rootObjects())
@@ -157,6 +158,13 @@ class DesktopApp(QObject):
         self.autostart.failed.connect(self.collection.setLastError)
         self.worker = BackendWorker(settings, session_factory, fetcher_factory, **worker_options)
         self.collection.attach(self.worker)
+        # The Overview's queries run on the backend thread (a child of the worker); its images are
+        # downloaded on their own thread, started with the window.
+        self.image_cache = images.ImageCache(settings.image_cache_dir, is_image=bridge.qt_is_image)
+        self.overview = bridge.Overview()
+        self.overview_worker = OverviewWorker(self.worker, self.image_cache)
+        self.overview.attach(self.overview_worker, self.worker)
+        self.downloader: images.ImageDownloader | None = None
         self.tray = (TrayController(self.collection, tray_factory(), autostart=self.autostart)
                      if tray_available else None)
         self.engine: QQmlApplicationEngine | None = None
@@ -184,9 +192,13 @@ class DesktopApp(QObject):
             self.tray.quitRequested.connect(self.request_quit)
         self.app.setQuitOnLastWindowClosed(False)       # closing goes through eventFilter
         self.thread = start_backend(w)
+        self.downloader = images.ImageDownloader(self.image_cache, self.overview.deliver_image)
+        self.overview.request_image = self.downloader.request
         self.engine = QQmlApplicationEngine()
-        if not load_window(self.engine, self.collection, visible=not self.hidden, autostart=self.autostart):
+        if not load_window(self.engine, self.collection, visible=not self.hidden, autostart=self.autostart,
+                           overview=self.overview):
             stop_backend(w, self.thread)
+            self.downloader.close()
             return False
         self.window = self.engine.rootObjects()[0]
         self.window.installEventFilter(self)
@@ -298,6 +310,9 @@ class DesktopApp(QObject):
         self._shut_down = True
         if self.thread is not None:
             stop_backend(self.worker, self.thread)     # brief: shutdown only stops a timer and the engine
+        if self.downloader is not None:
+            self.overview.request_image = lambda url: None
+            self.downloader.close()                     # never waits for a download in flight
         if self.window is not None:
             self.window.visibilityChanged.disconnect(self._visibility_changed)
             self.window.removeEventFilter(self)

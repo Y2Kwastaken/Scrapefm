@@ -89,6 +89,8 @@ class Settings(BaseSettings):
     # --- storage / api -----------------------------------------------------
     database_url: str = f"sqlite:///{DATA_DIR / 'lastfm.db'}"
     debug_dump_dir: Path | None = DATA_DIR / "debug"   # HTML + screenshot when a challenge isn't cleared
+    # Desktop app: artist photos and album covers downloaded from the stored image URLs.
+    image_cache_dir: Path = DATA_DIR / "images"
 
 
 @lru_cache

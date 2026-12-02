@@ -12,14 +12,9 @@ from fastapi import HTTPException, Query
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
-from lastfm_scraper.scraper.parsers.common import zone
+from lastfm_scraper.daterange import DateRange, user_tz  # noqa: F401 - re-exported for the API modules
 
 MAX_PAGE_SIZE = 500
-
-
-def user_tz(name: str | None) -> tzinfo:
-    """The user's Last.fm timezone, UTC when unknown."""
-    return zone(name) or timezone.utc
 
 
 def parse_bound(value: str | None, *, end: bool, tz: tzinfo = timezone.utc, param: str = "from") -> datetime | None:
@@ -45,19 +40,6 @@ def parse_bound(value: str | None, *, end: bool, tz: tzinfo = timezone.utc, para
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=tz)
     return dt.astimezone(timezone.utc)
-
-
-@dataclass
-class DateRange:
-    start: datetime | None
-    end: datetime | None   # exclusive
-
-    def apply(self, stmt: Select, column) -> Select:
-        if self.start is not None:
-            stmt = stmt.where(column >= self.start)
-        if self.end is not None:
-            stmt = stmt.where(column < self.end)
-        return stmt
 
 
 def date_range(raw_from: str | None, raw_to: str | None, tz: tzinfo) -> DateRange:

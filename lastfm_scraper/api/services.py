@@ -1,14 +1,14 @@
-"""Query builders shared by the JSON endpoints and the exports."""
+"""Query builders shared by the JSON endpoints, the exports and the desktop app (no FastAPI import here)."""
 
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 
 from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
-from lastfm_scraper.api.query import DateRange, user_tz
+from lastfm_scraper.daterange import DateRange, user_tz
 from lastfm_scraper.db import (
     Album,
     Artist,
@@ -220,9 +220,9 @@ def _bucket(dt: datetime, bucket: str) -> tuple[str, datetime]:
     return start.strftime("%Y"), start
 
 
-def timeline(session: Session, user: User, rng: DateRange, bucket: str) -> dict:
-    """Scrobbles per day/week/month/year, bucketed in the user's own timezone."""
-    tz = user_tz(user.timezone)
+def timeline(session: Session, user: User, rng: DateRange, bucket: str, tz: tzinfo | None = None) -> dict:
+    """Scrobbles per day/week/month/year, bucketed in ``tz`` (default: the user's own timezone)."""
+    tz = tz or user_tz(user.timezone)
     counts: Counter[str] = Counter()
     starts: dict[str, datetime] = {}
     stmt = rng.apply(select(Scrobble.played_at).where(Scrobble.user_id == user.id), Scrobble.played_at)
@@ -234,8 +234,9 @@ def timeline(session: Session, user: User, rng: DateRange, bucket: str) -> dict:
     return {"bucket": bucket, "timezone": getattr(tz, "key", "UTC"), "points": points}
 
 
-def hours(session: Session, user: User, rng: DateRange) -> list[dict]:
-    tz = user_tz(user.timezone)
+def hours(session: Session, user: User, rng: DateRange, tz: tzinfo | None = None) -> list[dict]:
+    """Scrobbles per hour of the day in ``tz`` (default: the user's own timezone)."""
+    tz = tz or user_tz(user.timezone)
     counts = [0] * 24
     stmt = rng.apply(select(Scrobble.played_at).where(Scrobble.user_id == user.id), Scrobble.played_at)
     for (played,) in session.execute(stmt.execution_options(yield_per=5000)):

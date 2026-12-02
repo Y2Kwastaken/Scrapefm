@@ -17,7 +17,7 @@ scraping the website with a headless browser, stores it in **SQLite**, and serve
 * Primary profile: `emc298`. Second test profile: `Y2K_Ends` (≈ 187k scrobbles, no Pro).
 * Version **0.3.0** (signed `11fdd10`), then `60e9006` (Pro-locked reports, this file) and
   `7a2654d` (parse retry). The cross-process collector lock is staged on top.
-* Size: ~5.4k lines of app code, ~2.5k lines of tests (319 tests, all offline; Qt desktop tests skip without PySide6), 10 runtime deps.
+* Size: ~5.4k lines of app code, ~2.5k lines of tests (387 tests, all offline; Qt desktop tests skip without PySide6), 10 runtime deps.
 
 ## 2. Non-negotiable rules (hand these to every agent)
 
@@ -213,7 +213,7 @@ loved_removed, report_unavailable, info.
 ## 8. Definition of done (verification checklist)
 
 Every change an agent hands back should report:
-1. `pytest -q` — all pass (currently 319).
+1. `pytest -q` — all pass (currently 387).
 2. `lastfm-scrape audit` on `data/lastfm.db` — all ok (11/11).
 3. If API code changed: OpenAPI diff (`create_app().openapi()` before/after) shows only
    intended changes. **Do this against a temp DB** (see §9, trap 1).
@@ -259,7 +259,7 @@ Every change an agent hands back should report:
 
 | Item | Status | Needs |
 |---|---|---|
-| **Desktop app** (replaces the web frontend) | **Approved (Dec 2026)**, design in §12. Svelte web frontend abandoned and removed. Phase 1 done (core seams + `desktop/model.py`); Phase 2a done (`lastfm-scrape app`: shell, six themes, worker thread, status card); Phase 2b done (tray icon + menu, notifications, single instance, close to tray, safe quit, `--hidden`); Phase 3 done (Collection screen: start form, banners, run card, recent runs, filtered event log; Quit in the ☰ menu; browser closed-for-good flag); Phase 4 done (app icon, `app --install-desktop`/`--uninstall-desktop`, "Start at login" in both menus, browser-profile-in-use guard, README section). | PM: Phase 5 next (Overview stats + image cache) |
+| **Desktop app** (replaces the web frontend) | **Approved (Dec 2026)**, design in §12. Svelte web frontend abandoned and removed. Phase 1 done (core seams + `desktop/model.py`); Phase 2a done (`lastfm-scrape app`: shell, six themes, worker thread, status card); Phase 2b done (tray icon + menu, notifications, single instance, close to tray, safe quit, `--hidden`); Phase 3 done (Collection screen: start form, banners, run card, recent runs, filtered event log; Quit in the ☰ menu; browser closed-for-good flag); Phase 4 done (app icon, `app --install-desktop`/`--uninstall-desktop`, "Start at login" in both menus, browser-profile-in-use guard, README section); Phase 5 done (Overview screen: hero, tiles, timeline, listening clock, top 5s; image cache). | PM: Phase 6 next (Insights) |
 | Y2K_Ends full scrobble history | **Deferred (Dec 2026)**: the user can't keep the PC running for days. Run 3 stays paused at its 40-page budget: 2,000 of 187,299 scrobbles (2026 window), enough for development. Rest ≈ 3,700 pages ≈ 1 day of scraping, several calendar days with CAPTCHA cooldowns. Pacing stays as is. Capped chunks are possible anytime: `lastfm-scrape collect --resume 3 --max-pages 340` (≈ 2 h, resumable; the budget counts the run's pages across resumes and run 3 is at 40, so this is 300 more). Afterwards: review `data/debug/*-unparsed-*.html` for quiet blocks. | User decides when; open question if multi-day runs become regular: auto-resume after the CAPTCHA cooldown (conflicts with the "pause, never loop" rule → user's call) |
 | Logged-out collection test | **Done (Dec 2026).** Logged out, `/user/<u>/library` (unfiltered) serves 50 rows, but **date-filtered library pages (`?from=…&to=…`) redirect to `/login`**. So full runs (year windows) **need the account**; incremental runs (unfiltered, newest first) would work logged out. Run with a separate profile dir (`LASTFM_PROFILE_DIR=data/chrome-profile-guest LASTFM_AUTO_LOGIN=false`). Y2K_Ends job therefore runs logged in. | Small follow-up: when not logged in, a redirect to `/login` currently fails the run as ParseError ("No chartlist found") after a parse retry; it should raise `LoginError` → pause with a clear message. (When logged in, the existing re-login path already handles session loss.) |
 | Fix live-run recovery (trap 1) | Done: cross-process `fcntl.flock` collector lock; staged, message in `.git/COMMIT_MSG_collector_lock` | User runs `git commit -F` |
@@ -316,7 +316,19 @@ album covers · an Insights view (chart gallery). All PM recommendations accepte
 * Images: use stored `artists.image_url` / `albums.image_url` (no schema change; all albums and
   ~40 % of artists have one). Download each once, lazily, rate-limited, from Last.fm's image
   server into `data/images/`. Fallback: artist photo → most-played album cover → monogram.
-  No extra page scraping for images.
+  No extra page scraping for images. **Image cache** (`desktop/images.py`, Qt-free):
+  `Settings.image_cache_dir` (default `data/images/`, `LASTFM_IMAGE_CACHE_DIR`); files
+  `sha1(url)` + extension, written atomically (temp `.part` + rename; leftovers removed at start).
+  Only https on `lastfm-img.freetls.fastly.net` (the only host stored) or
+  `lastfm.freetls.fastly.net`, path `/i/u/<size>/<32-hex hash>[.ext]`, no query/port/userinfo;
+  redirects only to such URLs; no cookies, no browser, UA `lastfm-scrape/<version>`, 10 s
+  timeout, 2 MB cap, Content-Type `image/{jpeg,png,gif,webp}` + `QImage` must load it. Blank
+  placeholders = "no image": `2a96cbd8…` (artist star; not in the DB today) and `c6f59c1e…`
+  (album record; 11 stored albums). Size rewritten to `300x300` (stored: `64s` covers,
+  `avatar70s` photos), with the stored size as the next candidate (some covers 404 at 300x300).
+  One downloader thread (daemon: quitting never waits), one request at a time, ≥ 1 s after the
+  previous ended, duplicates ignored while queued/in flight; only rows on screen are requested.
+  Failures in `failures.json` (`[at, ttl, reason]`): 24 h, 15 min for network trouble/5xx/429.
 * No REST API inside the app in v1. Launch: `lastfm-scrape app [--hidden]`,
   `--install-desktop`, "Start at login" toggle (off by default). No packaging.
 
@@ -339,7 +351,19 @@ unchanged, no live scraping)
    menus (state = the autostart file exists, re-read when a menu opens). `model.snapshot()` has
    `profile_in_use`: Chrome's `SingletonLock` in `profile_dir` names a live PID on this host while
    nobody collects (manual login from the app or a CLI) → Start/Resume off + neutral banner.
-5. Overview stats + image cache.
+5. Overview stats + image cache. **Done:** Qt-free `desktop/overview.py` reuses `api/services.py`
+   (`DateRange`/`user_tz` moved to FastAPI-free `lastfm_scraper/daterange.py`, re-exported by
+   `api/query.py`; `timeline`/`hours` take an optional `tz`; OpenAPI byte-identical). Dates are
+   bucketed in the **machine's local zone** (`$TZ`, else /etc/localtime); "Last N days" = N local
+   calendar days incl. today. Default bucket by span: ≤ 92 d day, ≤ 2 y week, else month; plays
+   are counted per local day once and rolled up, so a bucket switch needs no query.
+   `OverviewWorker` (child of `BackendWorker`, same thread) queries on a profile/range selection
+   (first when the page is on screen) and when the profile's stored count changes
+   (`profilesReady`, sent only when the profile list changed; at most every 30 s), never on a
+   poll. ≈ 1.6 s for "All stored" on a synthetic 190k-scrobble DB (Python-side tz bucketing of
+   `timeline` + `hours` ≈ 0.8 s of it); no index added. Effects (`QtQuick.Effects` MultiEffect,
+   in PySide6-Essentials) only render on a GPU RHI: offscreen tests use the software renderer
+   (square images, no blur/shadow); one test renders on offscreen OpenGL (`QT_QUICK_BACKEND=rhi`).
 6. Insights view (new queries: sessions, discovery, on-repeat, punch card, calendar).
 
 **Risks to watch:** visible Qt Quick on NVIDIA + Wayland **verified Dec 2026** (Qt picks the

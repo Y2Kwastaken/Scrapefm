@@ -9,18 +9,19 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, tzinfo
 from pathlib import Path
 
-from PySide6.QtCore import QMetaObject, QObject, Qt, QThread, QTimer, Signal, Slot
+from PySide6.QtCore import QMetaObject, QObject, Qt, QThread, QTimer, QUrl, Signal, Slot
 from sqlalchemy.orm import Session, sessionmaker
 
 from lastfm_scraper.collector import BrowserFetcher, CollectionBusyError, CollectionManager, Fetcher
 from lastfm_scraper.collector.collector import continuable_run
 from lastfm_scraper.config import Settings
 from lastfm_scraper.db import CollectionRun
-from lastfm_scraper.desktop import model
+from lastfm_scraper.desktop import images, model, overview
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +31,7 @@ RECENT_RUNS = 20
 DB_ERROR_AFTER = 3          # failed polls in a row before the database counts as unreachable
 FORCE_CLOSE_TIMEOUT_S = 10  # force-quit: how long to wait for the browser to close
 FORCE_RUN_END_S = 5         # force-quit: then how long the run gets to record that it stopped
+OVERVIEW_REFRESH_S = 30     # a profile whose stored count grows (a run is storing plays): recomputed at most this often
 
 
 class BackendWorker(QObject):
@@ -40,6 +42,7 @@ class BackendWorker(QObject):
     notificationsReady = Signal(list)   # model.transitions() as dicts; the tray shows them
     actionFinished = Signal(str)        # "" on success, else the error message of start/stop/resume
     usersReady = Signal(list)           # known profiles (usernames, sorted); only sent when they changed
+    profilesReady = Signal(list)        # profile_row() per known profile (stored count, total); only sent when changed
     databaseError = Signal(str)         # the database can't be opened or polled; "" once it can again
     quitReady = Signal()                # after beginQuit/forceQuit: this app's run has ended (or was abandoned)
 
@@ -64,6 +67,7 @@ class BackendWorker(QObject):
         self._totals: dict[str, int | None] = {}    # username -> the profile's scrobble total on Last.fm
         self._runs: list[dict] | None = None
         self._users: list[str] | None = None
+        self._profiles: list[dict] | None = None
         self._failed_polls = 0
         self._quitting = False
         self._quit_sent = False
@@ -262,8 +266,9 @@ class BackendWorker(QObject):
                 profiles = model.users(s)
                 self._totals = {u["username"]: u["total_scrobbles"] for u in profiles}
                 users = [u["username"] for u in profiles]
+                profile_rows = [profile_row(u) for u in profiles]
             else:
-                users = self._users
+                users, profile_rows = self._users, self._profiles
         notes = model.transitions(self._prev, snap)
         self._prev = snap
         if events:
@@ -283,8 +288,90 @@ class BackendWorker(QObject):
         if users != self._users:
             self._users = users
             self.usersReady.emit(users)
+        if profile_rows != self._profiles:
+            self._profiles = profile_rows
+            self.profilesReady.emit(profile_rows)
         if notes:
             self.notificationsReady.emit([{"kind": n.kind, "title": n.title, "body": n.body} for n in notes])
+
+
+class OverviewWorker(QObject):
+    """The Overview screen's queries, on the backend thread: a child of the :class:`BackendWorker`,
+    so it moves to that thread with it, and uses its database once ``startup`` opened it.
+
+    Queries when QML selects a profile or range (:meth:`select`), and again when the selected
+    profile's stored scrobble count changes (``profilesReady``, sent only when the profile list
+    changed), at most every ``refresh_s`` seconds. A bucket change re-buckets the last result
+    without a query (same profile, range and day). An unchanged poll computes nothing."""
+
+    resultReady = Signal(dict)          # overview_result(); also on errors ({"request", "error"})
+
+    def __init__(self, backend: BackendWorker, cache: images.ImageCache | None = None, tz: tzinfo | None = None,
+                 refresh_s: float = OVERVIEW_REFRESH_S) -> None:
+        super().__init__(backend)
+        self.backend = backend
+        self.cache = cache
+        self.tz = tz                    # None: the machine's timezone, read at each computation
+        self.refresh_s = refresh_s
+        self.computations = 0           # database queries run (re-bucketing doesn't count)
+        self._selection: tuple[str, str, str] | None = None
+        self._stored: int | None = None     # the selected profile's stored count in the last result
+        self._base: dict | None = None      # the last overview.overview() result ...
+        self._base_key: tuple | None = None     # ... for (profile, range, local date); None: query again
+        self._last_at: float | None = None
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._compute)
+        backend.profilesReady.connect(self.profilesChanged)    # same thread once moved: direct
+
+    @Slot(str, str, str)
+    def select(self, profile: str, range_key: str, bucket: str) -> None:
+        self._selection = (profile, range_key, bucket)
+        self._timer.start(0)            # several selections queued at once: only the last is computed
+
+    @Slot(list)
+    def profilesChanged(self, profiles: list) -> None:
+        if self._selection is None or self._stored is None:
+            return
+        name = self._selection[0].lower()
+        stored = next((p["stored"] for p in profiles if p["username"].lower() == name), None)
+        if stored is None or stored == self._stored:
+            return
+        self._base_key = None           # the next computation queries, even for a bucket change
+        if not self._timer.isActive():
+            wait = 0.0 if self._last_at is None else self._last_at + self.refresh_s - time.monotonic()
+            self._timer.start(max(0, int(wait * 1000)))
+
+    @Slot()
+    def _compute(self) -> None:
+        if self._selection is None or self.backend.session_factory is None:
+            return
+        profile, range_key, bucket = request = self._selection
+        tz = self.tz or overview.local_tz()
+        key = (profile, range_key, datetime.now(tz).date())
+        if self._base is not None and key == self._base_key:
+            self.resultReady.emit(overview_result(overview.rebucket(self._base, bucket), request, self.cache))
+            return
+        started = time.perf_counter()
+        try:
+            with self.backend.session_factory() as s:
+                data = overview.overview(s, profile, range_key, bucket, tz=tz)
+        except Exception as exc:  # noqa: BLE001 - shown on the page; the next selection tries again
+            log.exception("overview query failed")
+            self._base_key = None
+            self.resultReady.emit({"request": list(request), "error": f"{type(exc).__name__}: {exc}"})
+            return
+        finally:
+            self._last_at = time.monotonic()
+        self.computations += 1
+        log.debug("overview %s computed in %.0f ms", request, (time.perf_counter() - started) * 1000)
+        if data is None:
+            self._base_key = None
+            self.resultReady.emit({"request": list(request), "error": f"no stored data for {profile}"})
+            return
+        self._stored = data["stored"]
+        self._base, self._base_key = data, key
+        self.resultReady.emit(overview_result(data, request, self.cache))
 
 
 def _close_quietly(fetcher: Fetcher) -> None:
@@ -336,6 +423,40 @@ def snapshot_dict(snap: model.Snapshot, total_scrobbles: int | None = None) -> d
         "storedScrobbles": -1 if snap.stored_scrobbles is None else snap.stored_scrobbles,
         "totalScrobbles": -1 if total_scrobbles is None else total_scrobbles,
         "needsRecovery": snap.needs_recovery, "profileInUse": snap.profile_in_use,
+    }
+
+
+def profile_row(user: dict) -> dict:
+    """A ``model.users`` entry for QML: -1 = unknown total, 0 = never collected."""
+    collected = user["last_collected_at"]
+    return {"username": user["username"], "stored": user["stored_scrobbles"],
+            "total": -1 if user["total_scrobbles"] is None else user["total_scrobbles"],
+            "lastCollected": collected.timestamp() * 1000 if collected else 0.0}
+
+
+def overview_result(data: dict, request: tuple, cache: images.ImageCache | None = None) -> dict:
+    """``overview.overview()`` as flat QML-friendly values (-1 = unknown). A row whose first image
+    candidate is cached already gets it as ``image`` (a file URL), so it shows without a fallback flash."""
+    tiles, hero = data["tiles"], data["hero"] or {}
+
+    def rows(items: list[dict]) -> list[dict]:
+        out = []
+        for item in items:
+            first = item["candidates"][:1]
+            path = cache.lookup(first[0]) if cache is not None and first else None
+            out.append(dict(item, image=QUrl.fromLocalFile(str(path)).toString() if path else ""))
+        return out
+
+    return {
+        "request": list(request), "profile": data["profile"], "range": data["range"], "bucket": data["bucket"],
+        "scrobbles": tiles["scrobbles"], "artistCount": tiles["artists"], "albumCount": tiles["albums"],
+        "trackCount": tiles["tracks"],
+        "dailyAverage": -1.0 if tiles["dailyAverage"] is None else float(tiles["dailyAverage"]),
+        "coverage": -1.0 if tiles["coverage"] is None else float(tiles["coverage"]),
+        "heroName": hero.get("name", ""), "heroPlays": hero.get("plays", 0), "heroShare": float(hero.get("share", 0.0)),
+        "heroTrack": hero.get("track", ""), "heroTrackPlays": hero.get("trackPlays", 0),
+        "artists": rows(data["artists"]), "tracks": rows(data["tracks"]),
+        "timeline": data["timeline"], "hours": data["hours"],
     }
 
 
