@@ -15,9 +15,9 @@ scraping the website with a headless browser, stores it in **SQLite**, and serve
 * Owner: a single user, running it on their own Linux desktop (Fedora 44, GNOME Wayland,
   NVIDIA RTX 3060). Localhost use; no deployment target.
 * Primary profile: `emc298`. Second test profile: `Y2K_Ends` (≈ 187k scrobbles, no Pro).
-* Version **0.3.0** (signed `11fdd10`), then `60e9006` (Pro-locked reports, this file). A parse-retry
-  fix and updates to this file are staged on top.
-* Size: ~5.4k lines of app code, ~2.4k lines of tests (180 tests, all offline), 10 runtime deps.
+* Version **0.3.0** (signed `11fdd10`), then `60e9006` (Pro-locked reports, this file) and
+  `7a2654d` (parse retry). The cross-process collector lock is staged on top.
+* Size: ~5.4k lines of app code, ~2.5k lines of tests (184 tests, all offline), 10 runtime deps.
 
 ## 2. Non-negotiable rules (hand these to every agent)
 
@@ -111,7 +111,8 @@ a browser or network. Live collection is the fragile part.
 Resumable: paused, stopped, failed. `paused` = access challenge or page budget;
 `stopped` = stop request or process died; `failed` = exception (traceback in the event).
 Steps: `profile, scrobbles, loved, charts, reports, tags`. Modes: `full`, `incremental`
-(falls back to full when nothing is synced yet). One collection at a time.
+(falls back to full when nothing is synced yet). One collection at a time, across processes:
+the collecting process holds an `fcntl.flock` on `data/collector.lock` (`collector/lock.py`).
 
 **Event kinds** (table `collection_events`): run_created/started/resumed/completed,
 step_started/completed, window_completed, fetch_retry, captcha/blocked/challenge/
@@ -210,7 +211,7 @@ loved_removed, report_unavailable, info.
 ## 8. Definition of done (verification checklist)
 
 Every change an agent hands back should report:
-1. `pytest -q` — all pass (currently 180).
+1. `pytest -q` — all pass (currently 184).
 2. `lastfm-scrape audit` on `data/lastfm.db` — all ok (11/11).
 3. If API code changed: OpenAPI diff (`create_app().openapi()` before/after) shows only
    intended changes. **Do this against a temp DB** (see §9, trap 1).
@@ -223,13 +224,17 @@ Every change an agent hands back should report:
 ## 9. Known issues, traps & limitations
 
 **Open bugs / traps**
-1. **Creating the API app marks live runs as stopped.** `create_app()` → `CollectionManager`
-   → `recover_interrupted()` marks every `running` run as `stopped`, even one actively running
-   in a separate CLI process. Data stays safe (the live process keeps committing and writes
-   its final status), but status is wrong meanwhile and a spurious `run_interrupted` event is
-   logged. Don't start `serve` or instantiate the app against the real DB during a CLI
-   `collect`. Proper fix (not done): liveness check, e.g. skip runs whose `updated_at` is
-   recent, or a process lock.
+1. **Fixed: live runs in another process were marked stopped.** `CollectionManager` startup
+   recovery used to mark every `running` run as `stopped` (with a false `run_interrupted`
+   event), even one live in another process; a second `collect` could then start a second,
+   concurrent collection. Now the collecting process holds an `fcntl.flock` on
+   `collector_lock_file` (`data/collector.lock`, PID inside for humans) from launch until its
+   worker thread ends. Startup recovery only runs when it can take that lock (then any
+   `running` row is truly dead) and releases it right after; otherwise it logs at info and
+   leaves the run alone. `start`/`resume` raise `CollectionBusyError` (API: 409, CLI: exit 1)
+   while another process holds it. The kernel drops the lock when a process dies, so a stale
+   file never blocks. Note: `GET /collection/status` → `running` is still per-process (false in
+   `serve` while a CLI `collect` runs); the run row's status is correct.
 2. **One-off bad page loads** happen (≈ 1 in 50 library pages on a live Y2K_Ends run: the
    page didn't parse, the same URL was fine moments later). Since the fix, an unparseable
    page is saved to `data/debug/*-unparsed-*.html`, logged as `parse_retry`, and loaded once
@@ -252,11 +257,11 @@ Every change an agent hands back should report:
 
 | Item | Status | Needs |
 |---|---|---|
-| Commit the parse-retry fix + KB update | Staged, message in `.git/COMMIT_MSG_parse_retry` | User runs `git commit -F` |
-| **Web frontend** | Discussing. Proposal: Svelte + TypeScript + Vite SPA, built to static files served by FastAPI at `/`; types generated from `/openapi.json` (`openapi-typescript`); Apache ECharts (timeline zoom, hour×weekday heatmap, top-N bars); screens: Overview, Listening, Library, Loved/Charts/Reports, Collection control, Export. Alternatives weighed: Jinja2+HTMX (no Node), React, Streamlit/NiceGUI (rejected: heavy). | User answers: localhost only vs phone/LAN (token login)? Node build step OK? Commit built assets? User switcher (emc298 + Y2K_Ends)? |
-| Y2K_Ends full scrobble history | Run 3 paused at its 40-page budget: 2,000 of 187,299 scrobbles (2026 window, newest first; 1 one-off bad page, no CAPTCHA). Rest ≈ 3,700 pages ≈ 1 day | User go-ahead; `lastfm-scrape collect --resume 3` (no `--max-pages` = run to the end) |
-| Fix live-run recovery (trap 1) | Not started | Small; no schema change if based on `updated_at` |
-| Delete `.venv.old-nosqlite` | Leftover, gitignored | User OK |
+| **Web frontend** | **Approved (Dec 2026)**: Svelte + TypeScript + Vite SPA in `frontend/`, built to static files served by FastAPI at `/`; ECharts; types from `/openapi.json`. Decisions: localhost only for now (token/LAN later); Node build step OK (Node 22, npm 10 installed); built files **not** committed (README install adds `npm ci && npm run build`; `serve` still starts without a build and shows a "run npm run build" note at `/`); user switcher lists `GET /api/users` (no config list, no visitor-entered usernames). Agents develop against a **copy** of the DB or test data, never `data/lastfm.db`. The API already accepts a Vite dev server on localhost:5173. | PM: in progress |
+| Y2K_Ends full scrobble history | **Approved.** Run 3 paused at its 40-page budget: 2,000 of 187,299 scrobbles (2026 window, newest first; 1 one-off bad page, no CAPTCHA). Rest ≈ 3,700 pages ≈ 1 day without CAPTCHAs; expect several calendar days (each CAPTCHA = 6 h cooldown, no auto-resume). Afterwards: review `data/debug/*-unparsed-*.html` for quiet blocks. | After the lock commit: user runs `lastfm-scrape collect --resume 3` (re-run after each cooldown) |
+| Logged-out collection test | **Done (Dec 2026).** Logged out, `/user/<u>/library` (unfiltered) serves 50 rows, but **date-filtered library pages (`?from=…&to=…`) redirect to `/login`**. So full runs (year windows) **need the account**; incremental runs (unfiltered, newest first) would work logged out. Run with a separate profile dir (`LASTFM_PROFILE_DIR=data/chrome-profile-guest LASTFM_AUTO_LOGIN=false`). Y2K_Ends job therefore runs logged in. | Small follow-up: when not logged in, a redirect to `/login` currently fails the run as ParseError ("No chartlist found") after a parse retry; it should raise `LoginError` → pause with a clear message. (When logged in, the existing re-login path already handles session loss.) |
+| Fix live-run recovery (trap 1) | Done: cross-process `fcntl.flock` collector lock; staged, message in `.git/COMMIT_MSG_collector_lock` | User runs `git commit -F` |
+| Delete `.venv.old-nosqlite` | Done (Dec 2026) | — |
 | Non-editable install support | Out of scope (checkout-based app) | Only if packaging is wanted |
 
 ## 11. Guidance for orchestrating agents

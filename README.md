@@ -184,7 +184,9 @@ avatar are replaced (`scripts/sanitize_fixtures.py`) — and a test rejects unsa
 * Reports: only the current week/month/year; charts: first 50 rows per period by default.
   Monthly reports need Last.fm Pro on the *profile's* account; a locked report is skipped and
   logged as `report_unavailable` instead of failing the run.
-* One collection at a time (SQLite); the API is meant for localhost or behind a TLS proxy.
+* One collection at a time (SQLite), also across processes: the collecting process holds a lock
+  on `data/collector.lock`, and a second `collect` or API start is refused while it runs. The
+  API is meant for localhost or behind a TLS proxy.
 * CAPTCHAs can still appear: collection pauses and honours the cooldown, never solves them.
 * **Software-rendered WebGL.** The browser renders WebGL on the real GPU (ANGLE over EGL,
   `LASTFM_GPU=true`). Where no usable GPU/EGL exists (VMs, containers, headless servers,

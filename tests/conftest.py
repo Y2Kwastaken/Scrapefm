@@ -48,6 +48,7 @@ def settings(tmp_path):
         chart_max_pages=2,
         report_periods=["week", "year"],
         captcha_state_file=tmp_path / "captcha.json",
+        collector_lock_file=tmp_path / "collector.lock",
         debug_dump_dir=None,
         auto_login=False,
         fetch_retries=2,

@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     # one keeps the IP flagged; 0 disables the guard.
     captcha_cooldown: float = 6 * 3600
     captcha_state_file: Path = DATA_DIR / "captcha-state.json"
+    # Held (fcntl.flock) by the process that is collecting: one collection at a time across processes.
+    collector_lock_file: Path = DATA_DIR / "collector.lock"
 
     # --- login ---------------------------------------------------------------
     # Credentials live in .env (LASTFM_LOGIN_USERNAME / LASTFM_LOGIN_PASSWORD), never in code.

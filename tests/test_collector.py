@@ -1,14 +1,22 @@
 """Collection runs against the fake site: full, incremental, pause on CAPTCHA, stop, resume."""
 
+import fcntl
 import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import func, select
 
-from lastfm_scraper.collector import AccessChallengeError, CallableFetcher, CollectionManager, Collector
+from lastfm_scraper.collector import (
+    AccessChallengeError,
+    CallableFetcher,
+    CollectionBusyError,
+    CollectionManager,
+    Collector,
+)
 from lastfm_scraper.collector.collector import recover_interrupted
 from lastfm_scraper.collector.fetcher import BrowserFetcher
+from lastfm_scraper.collector.lock import CollectorLock
 from lastfm_scraper.collector.offline import classify, import_directory
 from lastfm_scraper.db import (
     ChartSnapshot,
@@ -230,6 +238,76 @@ def test_interrupted_runs_are_recovered_as_stopped(session_factory, site, settin
     assert recover_interrupted(session_factory) == 1
     with session_factory() as s:
         assert s.get(CollectionRun, run_id).status == "stopped"
+
+
+@pytest.fixture
+def lock_held_elsewhere(settings):
+    """Another process collecting: a separate open of the lock file, flocked (conflicts even in-process)."""
+    settings.collector_lock_file.parent.mkdir(parents=True, exist_ok=True)
+    with open(settings.collector_lock_file, "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+        fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def test_live_run_in_another_process_is_not_recovered(session_factory, site, settings, lock_held_elsewhere):
+    run_id = collector(session_factory, site, settings).create_run("alice", "full")
+    with session_factory() as s:
+        s.get(CollectionRun, run_id).status = "running"
+        s.commit()
+    CollectionManager(session_factory, lambda: CallableFetcher(site.fetch), settings)
+    with session_factory() as s:
+        assert s.get(CollectionRun, run_id).status == "running"
+        assert n(s, CollectionEvent, CollectionEvent.kind == "run_interrupted") == 0
+    assert CollectorLock(settings.collector_lock_file).held_elsewhere()      # recovery didn't keep it
+
+
+def test_start_and_resume_refuse_while_another_process_collects(session_factory, site, settings,
+                                                                lock_held_elsewhere):
+    m = CollectionManager(session_factory, lambda: CallableFetcher(site.fetch), settings)
+    with pytest.raises(CollectionBusyError, match="another process is collecting"):
+        m.start("alice", "full")
+    assert not m.is_running
+    with session_factory() as s:
+        assert n(s, CollectionRun) == 0                                  # no run created for nothing
+    run_id = collector(session_factory, site, settings).create_run("alice", "full")
+    with session_factory() as s:
+        s.get(CollectionRun, run_id).status = "stopped"
+        s.commit()
+    with pytest.raises(CollectionBusyError, match="another process is collecting"):
+        m.resume(run_id)
+    assert not m.is_running
+
+
+def test_collector_lock_is_held_during_a_run_and_released_after(session_factory, site, settings):
+    gate = threading.Event()
+
+    def slow_fetch(url):
+        gate.wait(5)
+        return site.fetch(url)
+
+    m = CollectionManager(session_factory, lambda: CallableFetcher(slow_fetch), settings)
+    m.start("alice", "full")
+    other = CollectorLock(settings.collector_lock_file)
+    assert not other.acquire()                                           # a second process would be refused
+    gate.set()
+    assert m.wait(10)
+    assert m.status()["run"]["status"] == "completed"
+    assert other.acquire()
+    other.release()
+
+
+def test_collector_lock_is_released_when_the_launch_fails(session_factory, site, settings):
+    def broken_factory():
+        raise RuntimeError("could not start chromedriver")
+
+    m = CollectionManager(session_factory, broken_factory, settings)
+    m.start("alice", "full")
+    assert m.wait(5)
+    assert not CollectorLock(settings.collector_lock_file).held_elsewhere()
+    with pytest.raises(LookupError):
+        m.resume(999)                                                    # fails after taking the lock
+    assert not CollectorLock(settings.collector_lock_file).held_elsewhere()
 
 
 # --------------------------------------------------------------------------- manager (background thread)

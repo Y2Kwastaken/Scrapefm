@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from lastfm_scraper.collector.collector import RESUMABLE, Collector, latest_resumable_run, recover_interrupted
 from lastfm_scraper.collector.fetcher import Fetcher
+from lastfm_scraper.collector.lock import CollectorLock
 from lastfm_scraper.config import Settings, get_settings
 from lastfm_scraper.db import CollectionEvent, CollectionRun
 
@@ -18,7 +19,7 @@ log = logging.getLogger(__name__)
 
 
 class CollectionBusyError(RuntimeError):
-    """Another run is already active."""
+    """Another run is already active (in this process, or another one holds the collector lock)."""
 
 
 class CollectionManager:
@@ -31,10 +32,9 @@ class CollectionManager:
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._run_id: int | None = None
+        self._process_lock = CollectorLock(self.settings.collector_lock_file)
         if recover:
-            n = recover_interrupted(session_factory)
-            if n:
-                log.warning("Marked %d interrupted run(s) as stopped; resume them explicitly", n)
+            self._recover()
 
     # ------------------------------------------------------------------ control
 
@@ -54,28 +54,38 @@ class CollectionManager:
         instead of starting over, so its checkpoint isn't wasted."""
         with self._lock:
             self._ensure_idle()
-            collector = Collector(self.session_factory, None, self.settings)   # only creates the run
-            run_id, resumed = None, False
-            if resume_unfinished:
-                with self.session_factory() as s:
-                    prior = latest_resumable_run(s, username, mode)
-                    if prior is not None and (steps is None or list(steps) == list(prior.steps)):
-                        run_id, resumed = prior.id, True
-            if run_id is None:
-                run_id = collector.create_run(username, mode, steps)
-            self._launch(run_id)
+            self._acquire_process_lock()
+            try:
+                collector = Collector(self.session_factory, None, self.settings)   # only creates the run
+                run_id, resumed = None, False
+                if resume_unfinished:
+                    with self.session_factory() as s:
+                        prior = latest_resumable_run(s, username, mode)
+                        if prior is not None and (steps is None or list(steps) == list(prior.steps)):
+                            run_id, resumed = prior.id, True
+                if run_id is None:
+                    run_id = collector.create_run(username, mode, steps)
+                self._launch(run_id)
+            except BaseException:
+                self._process_lock.release()
+                raise
             return run_id, resumed
 
     def resume(self, run_id: int) -> int:
         with self._lock:
             self._ensure_idle()
-            with self.session_factory() as s:
-                run = s.get(CollectionRun, run_id)
-                if run is None:
-                    raise LookupError(f"no run {run_id}")
-                if run.status not in RESUMABLE:
-                    raise ValueError(f"run {run_id} is {run.status}; only {', '.join(RESUMABLE)} runs can be resumed")
-            self._launch(run_id)
+            self._acquire_process_lock()
+            try:
+                with self.session_factory() as s:
+                    run = s.get(CollectionRun, run_id)
+                    if run is None:
+                        raise LookupError(f"no run {run_id}")
+                    if run.status not in RESUMABLE:
+                        raise ValueError(f"run {run_id} is {run.status}; only {', '.join(RESUMABLE)} runs can be resumed")
+                self._launch(run_id)
+            except BaseException:
+                self._process_lock.release()
+                raise
             return run_id
 
     def stop(self, wait: float | None = None) -> int | None:
@@ -126,6 +136,25 @@ class CollectionManager:
         if self.is_running:
             raise CollectionBusyError(f"run {self._run_id} is already active; stop it first")
 
+    def _acquire_process_lock(self) -> None:
+        """Held from launch until the worker ends; the caller releases it if the launch fails."""
+        if not self._process_lock.acquire():
+            raise CollectionBusyError(f"another process is collecting ({self._process_lock.path} is locked); "
+                                      "stop it first")
+
+    def _recover(self) -> None:
+        """Mark runs left 'running' by a dead process as stopped, unless another process is live."""
+        if not self._process_lock.acquire():
+            log.info("A collection is live in another process (%s is locked); leaving its run as it is",
+                     self._process_lock.path)
+            return
+        try:
+            n = recover_interrupted(self.session_factory)
+        finally:
+            self._process_lock.release()
+        if n:
+            log.warning("Marked %d interrupted run(s) as stopped; resume them explicitly", n)
+
     def _launch(self, run_id: int) -> None:
         self._stop = threading.Event()
         self._run_id = run_id
@@ -146,12 +175,15 @@ class CollectionManager:
         except Exception:  # noqa: BLE001 - the collector records its own failures; this is a last resort
             log.exception("Collector thread for run %s crashed", run_id)
         finally:
-            self._release_if_running(run_id)
-            if fetcher is not None:
-                try:
-                    fetcher.close()
-                except Exception:  # noqa: BLE001
-                    log.debug("fetcher.close() failed", exc_info=True)
+            try:
+                self._release_if_running(run_id)
+                if fetcher is not None:
+                    try:
+                        fetcher.close()
+                    except Exception:  # noqa: BLE001
+                        log.debug("fetcher.close() failed", exc_info=True)
+            finally:
+                self._process_lock.release()    # last: the browser (and its profile dir) is closed by now
 
     def _mark_failed(self, run_id: int, error: str) -> None:
         with self.session_factory() as s:

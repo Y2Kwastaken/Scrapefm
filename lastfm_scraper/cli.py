@@ -75,7 +75,7 @@ def _print_run(run: dict | None) -> None:
 
 def _collect(args: argparse.Namespace) -> int:
     """Run a collection in the foreground. Ctrl-C stops it cleanly (resumable)."""
-    from lastfm_scraper.collector import BrowserFetcher, CollectionManager
+    from lastfm_scraper.collector import BrowserFetcher, CollectionBusyError, CollectionManager
 
     engine, factory = _db()
     settings = get_settings()
@@ -83,12 +83,17 @@ def _collect(args: argparse.Namespace) -> int:
         settings = settings.model_copy(update={"max_pages_per_run": args.max_pages})
     manager = CollectionManager(factory, lambda: BrowserFetcher(settings), settings)
     steps = args.steps.split(",") if args.steps else None
-    if args.resume:
-        run_id = manager.resume(args.resume)
-        print(f"resuming run {run_id}")
-    else:
-        run_id, resumed = manager.start(args.username, args.mode, steps, resume_unfinished=not args.fresh)
-        print(f"{'resuming' if resumed else 'started'} run {run_id} ({args.mode}) for {args.username}")
+    try:
+        if args.resume:
+            run_id = manager.resume(args.resume)
+            print(f"resuming run {run_id}")
+        else:
+            run_id, resumed = manager.start(args.username, args.mode, steps, resume_unfinished=not args.fresh)
+            print(f"{'resuming' if resumed else 'started'} run {run_id} ({args.mode}) for {args.username}")
+    except CollectionBusyError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        engine.dispose()
+        return 1
     try:
         while not manager.wait(1.0):
             pass
