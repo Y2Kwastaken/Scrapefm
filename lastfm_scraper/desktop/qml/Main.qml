@@ -145,6 +145,8 @@ ApplicationWindow {
 
                 Menu {
                     id: mainMenu
+                    objectName: "mainMenu"
+                    onAboutToShow: Autostart.refresh()     // the entry may have been removed elsewhere
 
                     Menu {
                         title: "Theme"
@@ -158,7 +160,16 @@ ApplicationWindow {
                         MenuItem { objectName: "theme_Light"; text: "Light"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.name === text; onTriggered: Theme.setTheme(text) }
                     }
                     MenuSeparator {}
-                    // TODO(Phase 4): "Start at login" toggle.
+                    MenuItem {
+                        objectName: "autostartItem"
+                        text: "Start at login"
+                        checkable: true
+                        checked: Autostart.enabled
+                        onTriggered: {
+                            Autostart.setEnabled(checked)
+                            checked = Qt.binding(function() { return Autostart.enabled })   // re-sync: the click toggled it itself
+                        }
+                    }
                     MenuItem {
                         text: "About"
                         onTriggered: aboutDialog.open()

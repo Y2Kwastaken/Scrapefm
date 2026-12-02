@@ -48,6 +48,7 @@ def settings(tmp_path):
         chart_max_pages=2,
         report_periods=["week", "year"],
         captcha_state_file=tmp_path / "captcha.json",
+        profile_dir=tmp_path / "chrome-profile",       # never the real one (the app reads its SingletonLock)
         collector_lock_file=tmp_path / "collector.lock",
         debug_dump_dir=None,
         auto_login=False,

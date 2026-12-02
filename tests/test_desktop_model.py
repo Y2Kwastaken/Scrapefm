@@ -328,9 +328,10 @@ def test_recent_runs_and_users(session_factory, settings, site):
 # --------------------------------------------------------------------------- package rules
 
 def test_desktop_model_does_not_import_qt():
-    """The model (and the package itself) stay Qt-free; only app/worker/bridge import PySide6."""
+    """The model, the desktop integration (and the package itself) stay Qt-free; only
+    app/worker/bridge/tray import PySide6."""
     pkg = Path(lastfm_scraper.desktop.__file__).parent
-    for path in (pkg / "__init__.py", pkg / "model.py"):
+    for path in (pkg / "__init__.py", pkg / "model.py", pkg / "integration.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         names = [a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names]
         names += [n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)]

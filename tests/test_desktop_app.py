@@ -34,7 +34,16 @@ def qapp(tmp_path_factory):
     # Theme choice (QSettings) goes to a temp dir, never to ~/.config.
     QSettings.setPath(QSettings.Format.NativeFormat, QSettings.Scope.UserScope,
                       str(tmp_path_factory.mktemp("qsettings")))
-    return create_application([sys.argv[0]])
+    # So does "Start at login" (and the launcher entry), unless a test sets its own dirs.
+    saved = {k: os.environ.get(k) for k in ("XDG_CONFIG_HOME", "XDG_DATA_HOME")}
+    os.environ["XDG_CONFIG_HOME"] = str(tmp_path_factory.mktemp("xdg-config"))
+    os.environ["XDG_DATA_HOME"] = str(tmp_path_factory.mktemp("xdg-data"))
+    yield create_application([sys.argv[0]])
+    for key, value in saved.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
 
 
 @pytest.fixture
@@ -43,6 +52,9 @@ def qt_messages(qapp):
     messages: list[str] = []
 
     def handler(mode, context, message):
+        # Qt's animation driver sometimes logs this harmless race when a window goes away.
+        if message.endswith("stopAnimationDriver: driver is not running"):
+            return
         if mode.name != "QtDebugMsg" and mode.name != "QtInfoMsg":
             messages.append(f"{mode.name} [{context.category}] {message}")
 
@@ -195,6 +207,20 @@ def test_clean_thread_shutdown(qapp, qt_messages, session_factory, settings):
 
 # --------------------------------------------------------------------------- QML smoke test
 
+def test_window_icon_is_the_app_icon(qapp):
+    icon = qapp.windowIcon()
+    assert not icon.isNull()
+    image = icon.pixmap(128, 128).toImage()
+    assert image.pixelColor(64, 64) == QColor("#1C71D8")                # the tile, between two bars
+    assert image.pixelColor(int(8 + 9 * 112 / 22), 64) == QColor("#FFFFFF")   # the tall bar
+    assert image.pixelColor(2, 2).alpha() == 0                          # rounded corner
+    engine = QQmlApplicationEngine()
+    assert load_window(engine, Collection(), visible=False)
+    [root] = engine.rootObjects()
+    assert root.icon().cacheKey() == icon.cacheKey()                    # the window shows it
+    del root, engine
+
+
 def find(root, name):
     """An object by objectName, also among Repeater/ListView delegates (no QObject parent)."""
     stack, seen = [root], set()
@@ -219,7 +245,7 @@ def snap(**over):
             "username": "alice", "mode": "full", "currentStep": "", "stepIndex": 0, "stepCount": 6,
             "pagesFetched": 40, "pauseReason": "", "pauseKind": "", "runError": "", "canStart": True,
             "canResume": False, "canStop": False, "resumableRunId": 0, "cooldownUntil": 0.0,
-            "accountConfigured": True, "storedScrobbles": 2000, "needsRecovery": False}
+            "accountConfigured": True, "storedScrobbles": 2000, "needsRecovery": False, "profileInUse": False}
     return {**base, **over}
 
 

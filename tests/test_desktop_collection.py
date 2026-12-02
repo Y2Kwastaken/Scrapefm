@@ -2,7 +2,9 @@
 the toolbar menu's Quit. Runs go through the fake site; the tray is a fake and manual login is
 never launched."""
 
+import os
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -91,6 +93,9 @@ STATES = {
                     canResume=True, resumableRunId=3), dict(form=True, start=True, stop=False, resume=True)),
     "error": (snap(state="error", runStatus="failed", runError="ParseError: no chartlist\ntraceback",
                    canResume=True, resumableRunId=3), dict(form=True, start=True, stop=False, resume=True)),
+    "profile in use": (snap(state="paused", runStatus="stopped", profileInUse=True, canStart=False, canResume=False,
+                            resumableRunId=3), dict(form=True, start=False, stop=False, resume=False,
+                                                    banner="profileBanner")),
 }
 
 
@@ -108,7 +113,7 @@ def test_form_follows_the_state(qapp, window, state):
         enabled = prop(root, f"{button}Button")
         assert enabled is expected[button], button
         assert prop(root, f"{button}Button", "opacity") == (1.0 if enabled else 0.45)
-    for banner in ("busyBanner", "cooldownBanner"):
+    for banner in ("busyBanner", "cooldownBanner", "profileBanner"):
         assert prop(root, banner, "visible") is (expected.get("banner") == banner), banner
     assert find(root, "profileBox").property("currentText") == "alice"       # the shown run's profile
     if s["resumableRunId"]:
@@ -262,6 +267,38 @@ def test_manual_login_runs_the_cli_command_detached(monkeypatch):
     out = subprocess.run([sys.executable, "-m", "lastfm_scraper.cli", "manual-login", "-h"],
                          capture_output=True, text=True, timeout=60)
     assert out.returncode == 0 and "manual-login" in out.stdout
+
+
+def test_profile_in_use_disables_form_buttons_and_tray(qapp, desktop, session_factory, settings):
+    """A manual login (any Chromium) on the scraper's profile: Start, Resume and the tray's Collect now /
+    Resume are off, with a neutral banner, until that browser closes."""
+    add_user(session_factory, "alice")
+    run_id = Collector(session_factory, None, settings).create_run("alice", "full")
+    with session_factory() as s:
+        s.get(CollectionRun, run_id).status = "stopped"
+        s.commit()
+    d, _ = desktop()
+    root, tray = d.window, d.tray
+    spin(qapp, lambda: prop(root, "startButton") and prop(root, "resumeButton") and tray.collect_menu.isEnabled())
+    assert tray.resume_action.isVisible() and not prop(root, "profileBanner", "visible")
+
+    settings.profile_dir.mkdir(parents=True)
+    lock = settings.profile_dir / "SingletonLock"
+    lock.symlink_to(f"{socket.gethostname()}-{os.getpid()}")
+    spin(qapp, lambda: d.collection.profileInUse)
+    qapp.processEvents()
+    assert not prop(root, "startButton") and not prop(root, "resumeButton") and not prop(root, "stopButton")
+    assert prop(root, "manualLoginButton") and prop(root, "profileBox")        # the form itself stays usable
+    assert prop(root, "profileBanner", "visible") and prop(root, "profileBanner", "text") == (
+        "The scraper's browser profile is open (manual login?). Close that window to collect.")
+    assert not tray.collect_menu.isEnabled() and not tray.resume_action.isVisible()
+    assert d.collection.state == "paused" and d.collection.resumableRunId == run_id
+
+    lock.unlink()                                                             # the window was closed
+    spin(qapp, lambda: not d.collection.profileInUse)
+    qapp.processEvents()
+    assert prop(root, "startButton") and prop(root, "resumeButton") and not prop(root, "profileBanner", "visible")
+    assert tray.collect_menu.isEnabled() and tray.resume_action.isVisible()
 
 
 # --------------------------------------------------------------------------- start / resume end to end

@@ -34,6 +34,13 @@ Item {
                   + ". Start, Stop and Resume are disabled here; progress still updates."
         }
         StatusBanner {
+            objectName: "profileBanner"
+            Layout.fillWidth: true
+            visible: Collection.profileInUse
+            tone: "neutral"
+            text: "The scraper's browser profile is open (manual login?). Close that window to collect."
+        }
+        StatusBanner {
             objectName: "cooldownBanner"
             Layout.fillWidth: true
             visible: page.coolingDown

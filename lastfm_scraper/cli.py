@@ -196,7 +196,24 @@ DESKTOP_INSTALL_HINT = "install with: uv pip install --python .venv/bin/python -
 
 
 def _app(args: argparse.Namespace) -> int:
-    """The desktop app; Qt is imported only here (the ``desktop`` extra)."""
+    """The desktop app; Qt is imported only here (the ``desktop`` extra). ``--install-desktop`` /
+    ``--uninstall-desktop`` only write or remove the launcher entry and icon (no Qt needed)."""
+    if args.install_desktop or args.uninstall_desktop:
+        from lastfm_scraper.desktop import integration
+
+        if args.install_desktop:
+            for path in integration.install_desktop():
+                print(f"wrote {path}")
+        else:
+            removed = integration.uninstall_desktop()
+            for path in removed:
+                print(f"removed {path}")
+            if not removed:
+                print(f"nothing to remove: {integration.desktop_file_path()} is not installed")
+            if integration.autostart_enabled():
+                print(f"note: Start at login is still on ({integration.autostart_path()}); "
+                      "turn it off in the app's menu")
+        return 0
     try:
         from lastfm_scraper.desktop.app import main as app_main
     except ImportError as exc:
@@ -258,6 +275,11 @@ def main(argv: list[str] | None = None) -> int:
     app = sub.add_parser("app", help="Open the desktop app (needs the 'desktop' extra)")
     app.add_argument("--hidden", action="store_true",
                      help="start in the tray with the window hidden (shown anyway without a tray)")
+    integration = app.add_mutually_exclusive_group()
+    integration.add_argument("--install-desktop", action="store_true",
+                             help="add the app to the desktop's app list (launcher entry + icon), then exit")
+    integration.add_argument("--uninstall-desktop", action="store_true",
+                             help="remove that launcher entry and icon, then exit")
     app.set_defaults(func=_app)
 
     args = parser.parse_args(argv)

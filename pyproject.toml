@@ -31,7 +31,7 @@ build-backend = "setuptools.build_meta"
 include = ["lastfm_scraper*"]
 
 [tool.setuptools.package-data]
-"lastfm_scraper.desktop" = ["qml/qmldir", "qml/*.qml", "qml/components/*.qml"]
+"lastfm_scraper.desktop" = ["qml/qmldir", "qml/*.qml", "qml/components/*.qml", "icons/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

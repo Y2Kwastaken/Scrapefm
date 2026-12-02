@@ -15,6 +15,7 @@ from PySide6.QtQml import QJSEngine, QmlElement, QmlSingleton, QmlUncreatable
 
 from lastfm_scraper.collector.collector import ALL_STEPS, MODES
 from lastfm_scraper.config import is_valid_username
+from lastfm_scraper.desktop import integration
 
 log = logging.getLogger(__name__)
 
@@ -322,3 +323,51 @@ class Collection(QObject):
     storedScrobbles = _field(int, "storedScrobbles", -1, snapshotChanged)  # -1 = no run yet
     totalScrobbles = _field(int, "totalScrobbles", -1, snapshotChanged)    # the profile's total; -1 = unknown
     needsRecovery = _field(bool, "needsRecovery", False, snapshotChanged)
+    profileInUse = _field(bool, "profileInUse", False, snapshotChanged)   # the browser profile is open elsewhere
+
+
+@QmlElement
+@QmlSingleton
+class Autostart(QObject):
+    """"Start at login", shared by the toolbar menu and the tray menu (``Autostart.enabled``).
+
+    The state is whether the autostart entry exists (see :mod:`integration`), read again by
+    :meth:`refresh` when a menu opens. Like :class:`Collection`, the app sets :attr:`instance`."""
+
+    instance: Autostart | None = None
+
+    enabledChanged = Signal()
+    failed = Signal(str)            # writing or removing the entry failed (the app shows it)
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._enabled = integration.autostart_enabled()
+
+    @staticmethod
+    def create(engine: QJSEngine) -> Autostart:
+        if Autostart.instance is None:
+            Autostart.instance = Autostart()
+        QJSEngine.setObjectOwnership(Autostart.instance, QJSEngine.ObjectOwnership.CppOwnership)
+        return Autostart.instance
+
+    @Slot()
+    def refresh(self) -> None:
+        enabled = integration.autostart_enabled()
+        if enabled != self._enabled:
+            self._enabled = enabled
+            self.enabledChanged.emit()
+
+    @Slot(bool)
+    def setEnabled(self, enabled: bool) -> None:
+        try:
+            integration.set_autostart(enabled)
+        except OSError as exc:
+            log.warning("could not change Start at login: %s", exc)
+            self.failed.emit(f"could not {'turn on' if enabled else 'turn off'} Start at login: {exc}")
+        self._enabled = integration.autostart_enabled()
+        self.enabledChanged.emit()      # also when unchanged: a menu that toggled itself shows the state again
+
+    def _get_enabled(self) -> bool:
+        return self._enabled
+
+    enabled = Property(bool, _get_enabled, notify=enabledChanged)

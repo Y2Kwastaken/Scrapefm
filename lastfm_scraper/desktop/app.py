@@ -14,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QMetaObject, QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QWindow
+from PySide6.QtGui import QIcon, QWindow
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
@@ -24,13 +24,13 @@ from sqlalchemy.orm import Session, sessionmaker
 from lastfm_scraper import __version__
 from lastfm_scraper.collector import Fetcher
 from lastfm_scraper.config import Settings, get_settings
-from lastfm_scraper.desktop import bridge
+from lastfm_scraper.desktop import bridge, integration
 from lastfm_scraper.desktop.tray import TrayController
 from lastfm_scraper.desktop.worker import BackendWorker, start_backend, stop_backend
 
 log = logging.getLogger(__name__)
 
-APP_NAME = "lastfm-scrape"          # also the QSettings organisation: ~/.config/lastfm-scrape/
+APP_NAME = integration.APP_ID       # also the QSettings organisation: ~/.config/lastfm-scrape/
 QML_DIR = Path(__file__).resolve().parent / "qml"
 MAIN_QML = QML_DIR / "Main.qml"
 FORCE_QUIT_MS = 150_000             # quit while collecting: give the run this long to stop after its page
@@ -39,8 +39,8 @@ CLOSE_NOTICE = "lastfm-scrape is still running in the tray."
 
 
 def create_application(argv: list[str]) -> QApplication:
-    """The QApplication (Widgets, for the tray icon), named for QSettings and the desktop file.
-    Returns the existing one if there is one (tests)."""
+    """The QApplication (Widgets, for the tray icon), named for QSettings and the desktop file, with
+    the app icon on its windows. Returns the existing one if there is one (tests)."""
     if existing := QApplication.instance():
         return existing
     QQuickStyle.setStyle("Fusion")                  # before any Qt Quick Controls are loaded
@@ -51,13 +51,17 @@ def create_application(argv: list[str]) -> QApplication:
     QApplication.setDesktopFileName(APP_NAME)
     app = QApplication(argv)
     app.setApplicationDisplayName("Last.fm Scrape")
+    app.setWindowIcon(QIcon(str(integration.ICON)))
     return app
 
 
-def load_window(engine: QQmlApplicationEngine, collection: bridge.Collection, visible: bool = True) -> bool:
-    """Load Main.qml with ``collection`` as the ``LastfmScrape.Collection`` singleton (the
-    ``Theme`` singleton reads its choice from QSettings). False if QML failed to load."""
+def load_window(engine: QQmlApplicationEngine, collection: bridge.Collection, visible: bool = True,
+                autostart: bridge.Autostart | None = None) -> bool:
+    """Load Main.qml with ``collection`` as the ``LastfmScrape.Collection`` singleton and ``autostart``
+    (default: a new one) as ``Autostart`` (the ``Theme`` singleton reads its choice from QSettings).
+    False if QML failed to load."""
     bridge.Collection.instance = collection
+    bridge.Autostart.instance = autostart if autostart is not None else bridge.Autostart()
     engine.setInitialProperties({"visible": visible})
     engine.load(QUrl.fromLocalFile(str(MAIN_QML)))
     return bool(engine.rootObjects())
@@ -149,9 +153,12 @@ class DesktopApp(QObject):
             tray_available = QSystemTrayIcon.isSystemTrayAvailable()
         self.hidden = hidden and tray_available        # no tray: never start invisible
         self.collection = bridge.Collection()
+        self.autostart = bridge.Autostart(self)         # shared by the window's menu and the tray's
+        self.autostart.failed.connect(self.collection.setLastError)
         self.worker = BackendWorker(settings, session_factory, fetcher_factory, **worker_options)
         self.collection.attach(self.worker)
-        self.tray = TrayController(self.collection, tray_factory()) if tray_available else None
+        self.tray = (TrayController(self.collection, tray_factory(), autostart=self.autostart)
+                     if tray_available else None)
         self.engine: QQmlApplicationEngine | None = None
         self.window: QWindow | None = None
         self.thread = None
@@ -160,6 +167,7 @@ class DesktopApp(QObject):
         self._shut_down = False
         self._force_timer = QTimer(self)
         self._force_timer.setSingleShot(True)
+        self._force_timer.setTimerType(Qt.TimerType.PreciseTimer)   # a coarse timer may fire up to 5 % early
         self._force_timer.timeout.connect(self._force_quit)
 
     def start(self) -> bool:
@@ -177,7 +185,7 @@ class DesktopApp(QObject):
         self.app.setQuitOnLastWindowClosed(False)       # closing goes through eventFilter
         self.thread = start_backend(w)
         self.engine = QQmlApplicationEngine()
-        if not load_window(self.engine, self.collection, visible=not self.hidden):
+        if not load_window(self.engine, self.collection, visible=not self.hidden, autostart=self.autostart):
             stop_backend(w, self.thread)
             return False
         self.window = self.engine.rootObjects()[0]

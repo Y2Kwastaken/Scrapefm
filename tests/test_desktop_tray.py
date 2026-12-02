@@ -11,13 +11,14 @@ import pytest
 pytest.importorskip("PySide6")
 
 import shiboken6  # noqa: E402
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QSettings, Signal  # noqa: E402
+from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QObject, QSettings, Signal  # noqa: E402
 from PySide6.QtGui import QColor  # noqa: E402
 from PySide6.QtWidgets import QSystemTrayIcon  # noqa: E402
 from pydantic import SecretStr  # noqa: E402
 
 from lastfm_scraper.collector import CallableFetcher, FetchError  # noqa: E402
 from lastfm_scraper.db import CollectionRun  # noqa: E402
+from lastfm_scraper.desktop import integration  # noqa: E402
 from lastfm_scraper.desktop import worker as worker_module  # noqa: E402
 from lastfm_scraper.desktop.app import (  # noqa: E402
     CLOSE_NOTICE,
@@ -31,7 +32,8 @@ from lastfm_scraper.desktop.bridge import Collection  # noqa: E402
 from lastfm_scraper.desktop.tray import BADGES, RING, TrayController, render_icon, tray_state  # noqa: E402
 from lastfm_scraper.desktop.worker import BackendWorker, start_backend, stop_backend  # noqa: E402
 from lastfm_scraper.ingest import Ingestor  # noqa: E402
-from tests.test_desktop_app import qapp, qt_messages, site, snap, spin  # noqa: E402,F401
+from tests.test_desktop_app import find, qapp, qt_messages, site, snap, spin  # noqa: E402,F401
+from tests.test_desktop_integration import xdg  # noqa: E402,F401
 
 Trigger = QSystemTrayIcon.ActivationReason.Trigger
 
@@ -187,7 +189,8 @@ MENU = [
 def test_menu_follows_the_snapshot(qapp):
     tray = TrayController(Collection(), FakeTray())
     labels = [a.text() for a in tray.menu.actions() if not a.isSeparator()]
-    assert labels == ["Starting…", "Show window", "Collect now", "Resume run #0", "Stop after current page", "Quit"]
+    assert labels == ["Starting…", "Show window", "Collect now", "Resume run #0", "Stop after current page",
+                      "Start at login", "Quit"]
     assert not tray.status_action.isEnabled()
     tray.setUsers(["alice", "Y2K_Ends"])
     assert [a.text() for a in tray.collect_menu.actions()] == ["alice", "Y2K_Ends"]
@@ -342,6 +345,47 @@ def test_collect_now_and_resume_start_runs_through_the_worker(qapp, desktop, ses
     tray.resume_action.trigger()
     spin(qapp, lambda: d.collection.runStatus == "completed" and d.collection.state == "idle")
     assert d.collection.runId == run_id and tray.state().text == "Idle"
+
+
+# --------------------------------------------------------------------------- Start at login
+
+def test_start_at_login_is_off_by_default_and_both_menus_agree(qapp, xdg, desktop, monkeypatch):
+    d, _ = desktop()
+    item, action, path = find(d.window, "autostartItem"), d.tray.autostart_action, integration.autostart_path()
+    labels = [a.text() for a in d.tray.menu.actions() if not a.isSeparator()]
+    assert labels[-2:] == ["Start at login", "Quit"] and action.isCheckable()
+
+    def shown():
+        qapp.processEvents()
+        return path.is_file(), item.property("checked"), action.isChecked()
+
+    assert shown() == (False, False, False)                         # off by default
+    action.trigger()                                                # the tray turns it on
+    assert shown() == (True, True, True)
+    assert integration.desktop_entry(autostart=True) == path.read_text()
+    QMetaObject.invokeMethod(item, "click")                         # the window's menu turns it off
+    assert shown() == (False, False, False)
+    QMetaObject.invokeMethod(item, "click")
+    assert shown() == (True, True, True)
+    action.trigger()
+    assert shown() == (False, False, False)
+
+    integration.set_autostart(True)                                 # changed elsewhere: menus re-read it
+    d.tray.menu.aboutToShow.emit()
+    assert shown() == (True, True, True)
+    path.unlink()
+    menu = find(d.window, "mainMenu")
+    QMetaObject.invokeMethod(menu, "open")
+    assert shown() == (False, False, False)
+    QMetaObject.invokeMethod(menu, "close")
+
+    blocker = xdg["XDG_CONFIG_HOME"] / "not-a-dir"                  # can't be written: shown, and stays off
+    blocker.write_text("")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(blocker))
+    action.trigger()
+    assert shown() == (False, False, False)
+    assert d.collection.lastError.startswith("could not turn on Start at login: ")
+    assert find(d.window, "errorBanner").property("visible") is True
 
 
 # --------------------------------------------------------------------------- single instance

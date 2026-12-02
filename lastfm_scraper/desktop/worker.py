@@ -335,7 +335,7 @@ def snapshot_dict(snap: model.Snapshot, total_scrobbles: int | None = None) -> d
         "accountConfigured": snap.account_configured,
         "storedScrobbles": -1 if snap.stored_scrobbles is None else snap.stored_scrobbles,
         "totalScrobbles": -1 if total_scrobbles is None else total_scrobbles,
-        "needsRecovery": snap.needs_recovery,
+        "needsRecovery": snap.needs_recovery, "profileInUse": snap.profile_in_use,
     }
 
 

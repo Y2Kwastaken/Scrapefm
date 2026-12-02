@@ -14,7 +14,7 @@ from PySide6.QtCore import QObject, QPointF, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
-from lastfm_scraper.desktop.bridge import Collection
+from lastfm_scraper.desktop.bridge import Autostart, Collection
 
 # Badge colours by tray state (Theme.qml's state dots); idle has no badge.
 BADGES = {"error": "#E01B24", "cooldown": "#E66100", "collecting": "#26A269", "paused": "#E5A50A"}
@@ -163,15 +163,18 @@ class TrayController(QObject):
 
     Fed by the worker (snapshots, users, database errors) and the app (window shown, quitting).
     Run requests go through the :class:`Collection` bridge (queued to the worker); window and quit
-    requests go out as signals for the app."""
+    requests go out as signals for the app. "Start at login" goes through ``autostart``, the
+    :class:`Autostart` the window's menu shares."""
 
     showWindowRequested = Signal()
     toggleWindowRequested = Signal()
     quitRequested = Signal()
 
-    def __init__(self, collection: Collection, tray: QSystemTrayIcon, parent: QObject | None = None) -> None:
+    def __init__(self, collection: Collection, tray: QSystemTrayIcon, parent: QObject | None = None,
+                 autostart: Autostart | None = None) -> None:
         super().__init__(parent)
         self.collection = collection
+        self.autostart = autostart if autostart is not None else Autostart(self)
         self.tray = tray
         tray.setParent(self)
         self.snap: dict = {}
@@ -195,10 +198,15 @@ class TrayController(QObject):
         self.stop_action = self.menu.addAction("Stop after current page")
         self.stop_action.triggered.connect(self.collection.stop)
         self.menu.addSeparator()
-        # TODO(Phase 4): "Start at login" toggle (autostart desktop file).
+        self.autostart_action = self.menu.addAction("Start at login")
+        self.autostart_action.setCheckable(True)
+        self.autostart_action.setChecked(self.autostart.enabled)
+        self.autostart_action.triggered.connect(self.autostart.setEnabled)     # clicks only, not setChecked
+        self.autostart.enabledChanged.connect(self._autostart_changed)
         self.quit_action = self.menu.addAction("Quit")
         self.quit_action.triggered.connect(self.quitRequested)
         self.menu.aboutToShow.connect(self._refresh)       # fresh cooldown minutes
+        self.menu.aboutToShow.connect(self.autostart.refresh)   # the entry may have been removed elsewhere
 
         tray.setContextMenu(self.menu)
         tray.activated.connect(self._activated)
@@ -279,6 +287,9 @@ class TrayController(QObject):
         else:
             self.stop_action.setText("Stopping…" if st.hollow else "Stop after current page")
             self.stop_action.setEnabled(bool(snap.get("canStop")))
+
+    def _autostart_changed(self) -> None:
+        self.autostart_action.setChecked(self.autostart.enabled)
 
     def _icon(self, badge: str, hollow: bool) -> QIcon:
         if (badge, hollow) not in self._icons:

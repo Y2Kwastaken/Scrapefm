@@ -11,6 +11,7 @@ ingest/       normalization (artist/album/track catalog) + idempotent, history-p
 collector/    resumable runs (full / incremental), fetchers, background manager, offline import
 db/           models, UTC datetime type, migrations helper   (alembic/ holds the migrations)
 api/          FastAPI app, routes, query helpers, streaming exports
+desktop/      lastfm-scrape app: PySide6 + Qt Quick window, tray icon, desktop integration
 ```
 
 ## Installation
@@ -60,6 +61,26 @@ lastfm-scrape audit                               # data consistency checks
   `LASTFM_CAPTCHA_COOLDOWN` seconds (default 6 h). Nothing retries or solves CAPTCHAs.
 * Full runs walk the library in calendar-year windows (newest first) starting at the
   profile's "scrobbling since" year; past windows don't shift while new plays arrive.
+
+## Desktop app
+
+```bash
+uv pip install --python .venv/bin/python -e '.[dev,desktop]'   # adds PySide6-Essentials
+lastfm-scrape app                     # open the window (--hidden: start in the tray)
+lastfm-scrape app --install-desktop   # add it to the app list with its icon (--uninstall-desktop removes it)
+```
+
+* The Collection screen starts, stops and resumes runs (profile, mode, steps, page budget), and
+  shows the current run, recent runs and the event log. It also follows runs started from the CLI.
+  Start and Resume wait while a browser has the scraper's profile open (e.g. a manual login).
+* It lives in the tray: closing the window keeps the app and any collection running. On GNOME
+  the tray needs the AppIndicator extension; without a tray, closing the window quits.
+* The ☰ menu holds the six themes (Graphite, Midnight, OLED Black, Rosewood, Violet, Light) and
+  **Start at login** (off by default; also in the tray menu), which writes
+  `~/.config/autostart/lastfm-scrape.desktop` to start the app in the tray.
+* Install/uninstall write or remove `~/.local/share/applications/lastfm-scrape.desktop` and
+  its icon (`$XDG_DATA_HOME` / `$XDG_CONFIG_HOME` are honoured). Re-run `--install-desktop` if the
+  checkout moves.
 
 ## API
 

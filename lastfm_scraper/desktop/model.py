@@ -1,7 +1,8 @@
 """Qt-free state for the desktop app, polled by its backend thread every 1-5 s.
 
 * :func:`snapshot` says who is collecting (this app, another process, nobody), which run to
-  show, the tray state, and which controls are allowed.
+  show, the tray state, and which controls are allowed (also: is the browser profile open
+  elsewhere, e.g. in a manual login; see :func:`profile_lock_pid`).
 * :func:`transitions` turns two consecutive snapshots into tray notifications, once per change,
   for runs started by any process.
 * :func:`recent_runs`, :func:`users` and :func:`events_since` feed the Collection screen.
@@ -12,7 +13,10 @@ are only counted per user through ``ix_scrobbles_user_played``.
 
 from __future__ import annotations
 
+import os
+import socket
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 from sqlalchemy import func, select
@@ -50,6 +54,7 @@ class Snapshot:
     stored_scrobbles: int | None    # scrobbles stored for the run's user
     account_configured: bool        # login credentials are set (the name itself is never exposed)
     needs_recovery: bool            # run marked running but nobody collects: manager.recover() fixes it
+    profile_in_use: bool            # nobody collects, but a browser has the scraper's profile open
 
 
 @dataclass(frozen=True)
@@ -101,7 +106,8 @@ def snapshot(session_factory: sessionmaker[Session], settings: Settings,
         state = "paused"
     else:
         state = "idle"
-    idle = owner == "none" and cooldown is None
+    profile_in_use = owner == "none" and profile_lock_pid(settings.profile_dir) is not None
+    idle = owner == "none" and cooldown is None and not profile_in_use
     password = settings.login_password
     return Snapshot(
         owner=owner, other_pid=other_pid, run=run, pause_kind=pause_kind(run), state=state, cooldown=cooldown,
@@ -109,8 +115,32 @@ def snapshot(session_factory: sessionmaker[Session], settings: Settings,
         resumable_run_id=resumable_run_id, stored_scrobbles=stored,
         account_configured=bool(settings.login_username) and password is not None
         and bool(password.get_secret_value()),
-        needs_recovery=needs_recovery,
+        needs_recovery=needs_recovery, profile_in_use=profile_in_use,
     )
+
+
+def profile_lock_pid(profile_dir: Path) -> int | None:
+    """The PID of the Chrome/Chromium that has ``profile_dir`` open, or None.
+
+    Chrome keeps a ``SingletonLock`` symlink in the profile, pointing to "<hostname>-<pid>", while
+    it runs (a crash can leave it behind). The profile is in use when that PID is alive on this
+    host. One readlink, plus a signal-0 probe when the link names this host."""
+    try:
+        target = os.readlink(Path(profile_dir) / "SingletonLock")
+    except OSError:
+        return None
+    host, _, pid = target.rpartition("-")
+    if host != socket.gethostname() or not pid.isdigit() or int(pid) <= 0:
+        return None
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return None
+    except PermissionError:
+        pass                        # alive, another user's process
+    except OSError:
+        return None
+    return int(pid)
 
 
 def pause_kind(run: dict | None) -> str | None:
