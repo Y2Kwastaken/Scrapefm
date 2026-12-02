@@ -256,7 +256,8 @@ def main(argv: list[str] | None = None) -> int:
     srv.set_defaults(func=_serve)
 
     app = sub.add_parser("app", help="Open the desktop app (needs the 'desktop' extra)")
-    app.add_argument("--hidden", action="store_true", help="start in the tray (accepted; the tray comes later)")
+    app.add_argument("--hidden", action="store_true",
+                     help="start in the tray with the window hidden (shown anyway without a tray)")
     app.set_defaults(func=_app)
 
     args = parser.parse_args(argv)

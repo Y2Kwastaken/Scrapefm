@@ -227,8 +227,10 @@ def test_other_access_challenge_pauses_notify_generically(session_factory, setti
     assert cur.pause_kind == kind
     reason = cur.run["pause_reason"]
     assert reason.startswith(f"{kind}: ")
+    message = reason.removeprefix(f"{kind}: ").rstrip(".")
+    assert message and not message.startswith(f"{kind}:")
     assert transitions(before, cur) == [
-        Notification("blocked", f"Run #{run_id} paused", f"Run #{run_id} paused: {reason}. Resume later.")]
+        Notification("blocked", f"Run #{run_id} paused", f"Run #{run_id} paused: {message}. Resume later.")]
     assert transitions(cur, snapshot(session_factory, settings)) == []
 
 

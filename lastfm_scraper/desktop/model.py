@@ -188,7 +188,8 @@ def _run_notification(run: dict, cur: Snapshot) -> Notification | None:
     if kind == "budget":
         return Notification("budget", f"Run #{n} paused", f"Run #{n} paused after {pages} (budget).")
     if kind in GENERIC_PAUSE_KINDS:
-        reason = (run["pause_reason"].strip().splitlines() or [""])[0].strip()[:200].rstrip(".")
+        reason = run["pause_reason"].removeprefix(f"{kind}: ")   # "<kind>: <message>" -> "<message>"
+        reason = (reason.strip().splitlines() or [""])[0].strip()[:200].rstrip(".")
         return Notification("blocked", f"Run #{n} paused", f"Run #{n} paused: {reason}. Resume later.")
     return None
 

@@ -12,7 +12,7 @@ ApplicationWindow {
     height: 720
     minimumWidth: 820
     minimumHeight: 560
-    visible: true        // TODO(2b): stay hidden with --hidden (tray), close to tray
+    visible: true        // the app sets it (hidden with --hidden); closing goes to the tray (app.py)
     title: "Last.fm Scrape"
     color: Theme.bg
 
@@ -63,7 +63,7 @@ ApplicationWindow {
             return Collection.owner === "other" ? "Collecting in PID " + Collection.otherPid + " · run #" + run
                                                 : "Collecting · run #" + run
         case "stopping":
-            return "Stopping · run #" + run
+            return "Stopping… · run #" + run
         case "cooldown":
             return "Cooldown " + Theme.countdown(Collection.cooldownUntil - now)
         case "paused":
@@ -156,7 +156,7 @@ ApplicationWindow {
                         MenuItem { objectName: "theme_Light"; text: "Light"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.name === text; onTriggered: Theme.setTheme(text) }
                     }
                     MenuSeparator {}
-                    // TODO(2b): "Start at login" toggle and Quit go here.
+                    // TODO(Phase 4): "Start at login" toggle. Quit lives in the tray menu (no tray: close the window).
                     MenuItem {
                         text: "About"
                         onTriggered: aboutDialog.open()
