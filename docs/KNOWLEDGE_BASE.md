@@ -17,7 +17,7 @@ scraping the website with a headless browser, stores it in **SQLite**, and serve
 * Primary profile: `emc298`. Second test profile: `Y2K_Ends` (≈ 187k scrobbles, no Pro).
 * Version **0.3.0** (signed `11fdd10`), then `60e9006` (Pro-locked reports, this file) and
   `7a2654d` (parse retry). The cross-process collector lock is staged on top.
-* Size: ~5.4k lines of app code, ~2.5k lines of tests (271 tests, all offline; desktop tests skip without PySide6), 10 runtime deps.
+* Size: ~5.4k lines of app code, ~2.5k lines of tests (296 tests, all offline; desktop tests skip without PySide6), 10 runtime deps.
 
 ## 2. Non-negotiable rules (hand these to every agent)
 
@@ -213,7 +213,7 @@ loved_removed, report_unavailable, info.
 ## 8. Definition of done (verification checklist)
 
 Every change an agent hands back should report:
-1. `pytest -q` — all pass (currently 271).
+1. `pytest -q` — all pass (currently 296).
 2. `lastfm-scrape audit` on `data/lastfm.db` — all ok (11/11).
 3. If API code changed: OpenAPI diff (`create_app().openapi()` before/after) shows only
    intended changes. **Do this against a temp DB** (see §9, trap 1).
@@ -259,7 +259,7 @@ Every change an agent hands back should report:
 
 | Item | Status | Needs |
 |---|---|---|
-| **Desktop app** (replaces the web frontend) | **Approved (Dec 2026)**, design in §12. Svelte web frontend abandoned and removed. Phase 1 done (core seams + `desktop/model.py`); Phase 2a done (`lastfm-scrape app`: shell, six themes, worker thread, status card); Phase 2b done (tray icon + menu, notifications, single instance, close to tray, safe quit, `--hidden`). | PM: Phase 3 next (full Collection screen) |
+| **Desktop app** (replaces the web frontend) | **Approved (Dec 2026)**, design in §12. Svelte web frontend abandoned and removed. Phase 1 done (core seams + `desktop/model.py`); Phase 2a done (`lastfm-scrape app`: shell, six themes, worker thread, status card); Phase 2b done (tray icon + menu, notifications, single instance, close to tray, safe quit, `--hidden`); Phase 3 done (Collection screen: start form, banners, run card, recent runs, filtered event log; Quit in the ☰ menu; browser closed-for-good flag). | PM: Phase 4 next (desktop integration) |
 | Y2K_Ends full scrobble history | **Deferred (Dec 2026)**: the user can't keep the PC running for days. Run 3 stays paused at its 40-page budget: 2,000 of 187,299 scrobbles (2026 window), enough for development. Rest ≈ 3,700 pages ≈ 1 day of scraping, several calendar days with CAPTCHA cooldowns. Pacing stays as is. Capped chunks are possible anytime: `lastfm-scrape collect --resume 3 --max-pages 340` (≈ 2 h, resumable; the budget counts the run's pages across resumes and run 3 is at 40, so this is 300 more). Afterwards: review `data/debug/*-unparsed-*.html` for quiet blocks. | User decides when; open question if multi-day runs become regular: auto-resume after the CAPTCHA cooldown (conflicts with the "pause, never loop" rule → user's call) |
 | Logged-out collection test | **Done (Dec 2026).** Logged out, `/user/<u>/library` (unfiltered) serves 50 rows, but **date-filtered library pages (`?from=…&to=…`) redirect to `/login`**. So full runs (year windows) **need the account**; incremental runs (unfiltered, newest first) would work logged out. Run with a separate profile dir (`LASTFM_PROFILE_DIR=data/chrome-profile-guest LASTFM_AUTO_LOGIN=false`). Y2K_Ends job therefore runs logged in. | Small follow-up: when not logged in, a redirect to `/login` currently fails the run as ParseError ("No chartlist found") after a parse retry; it should raise `LoginError` → pause with a clear message. (When logged in, the existing re-login path already handles session loss.) |
 | Fix live-run recovery (trap 1) | Done: cross-process `fcntl.flock` collector lock; staged, message in `.git/COMMIT_MSG_collector_lock` | User runs `git commit -F` |
@@ -326,8 +326,13 @@ unchanged, no live scraping)
    `max_pages` on start/resume, shared `USERNAME_PATTERN`, `desktop/model.py`.
 2. App shell, bridge, tray, six themes, notifications, single instance, close to tray, safe quit.
    The app's "page budget" field means *N more pages*: pass `run.pages_fetched + N` as
-   `max_pages` (the manager's budget counts a run's pages across resumes).
-3. Full Collection screen.
+   `max_pages` (the manager's budget counts a run's pages across resumes). The worker computes
+   it (Phase 3): Resume reads the run's `pages_fetched`; Start with "continue unfinished" finds
+   the run it would continue (`collector.continuable_run`, shared with `manager.start`) and
+   resumes it by id with that budget, else starts a new run with budget N.
+3. Full Collection screen. `StealthBrowser.quit()` / `BrowserFetcher.close()` now close for
+   good (no relaunch, a Chrome still starting is closed once up); internal discards after a
+   failure don't.
 4. Desktop integration: icons, `--install-desktop`, autostart, README.
 5. Overview stats + image cache.
 6. Insights view (new queries: sessions, discovery, on-repeat, punch card, calendar).

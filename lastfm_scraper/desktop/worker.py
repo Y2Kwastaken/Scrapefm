@@ -17,12 +17,15 @@ from PySide6.QtCore import QMetaObject, QObject, Qt, QThread, QTimer, Signal, Sl
 from sqlalchemy.orm import Session, sessionmaker
 
 from lastfm_scraper.collector import BrowserFetcher, CollectionBusyError, CollectionManager, Fetcher
+from lastfm_scraper.collector.collector import continuable_run
 from lastfm_scraper.config import Settings
+from lastfm_scraper.db import CollectionRun
 from lastfm_scraper.desktop import model
 
 log = logging.getLogger(__name__)
 
-EVENT_BACKLOG = 50          # events sent on the first poll
+EVENT_BACKLOG = 50          # events sent on the first poll and after a filter change
+DEFAULT_EVENT_FILTER = ("info", True)   # (min level, "" = all; only the shown run's events); see Collection
 RECENT_RUNS = 20
 DB_ERROR_AFTER = 3          # failed polls in a row before the database counts as unreachable
 FORCE_CLOSE_TIMEOUT_S = 10  # force-quit: how long to wait for the browser to close
@@ -31,7 +34,8 @@ FORCE_RUN_END_S = 5         # force-quit: then how long the run gets to record t
 
 class BackendWorker(QObject):
     snapshotReady = Signal(dict)        # flat, QML-friendly view of model.Snapshot (see snapshot_dict)
-    eventsAppended = Signal(list)       # new events, oldest first
+    eventsAppended = Signal(list)       # new events that pass the event filter, oldest first
+    eventsReset = Signal(list)          # the newest events that pass the filter (first poll, filter or run changed)
     runsReady = Signal(list)            # recent runs, newest first; only sent when they changed
     notificationsReady = Signal(list)   # model.transitions() as dicts; the tray shows them
     actionFinished = Signal(str)        # "" on success, else the error message of start/stop/resume
@@ -54,7 +58,10 @@ class BackendWorker(QObject):
         self._engine = None
         self._timer: QTimer | None = None
         self._prev: model.Snapshot | None = None
-        self._last_event_id: int | None = None
+        self._last_event_id = 0
+        self._event_filter = DEFAULT_EVENT_FILTER
+        self._event_key: tuple | None = None    # (min level, run id) the event list shows; None: reload
+        self._totals: dict[str, int | None] = {}    # username -> the profile's scrobble total on Last.fm
         self._runs: list[dict] | None = None
         self._users: list[str] | None = None
         self._failed_polls = 0
@@ -144,25 +151,59 @@ class BackendWorker(QObject):
 
     # ------------------------------------------------------------------ control (worker thread)
 
-    @Slot(str, str, int)
-    def start(self, username: str, mode: str, max_pages: int) -> None:
-        """Start (or continue an unfinished run of the same mode); ``max_pages`` <= 0: no budget."""
+    @Slot(str, str, int, list, bool)
+    def start(self, username: str, mode: str, more_pages: int, steps: list, resume_unfinished: bool) -> None:
+        """Start a run, or continue an unfinished one (see CollectionManager.start). ``steps`` [] means
+        the default steps. ``more_pages`` > 0: pause after that many more pages, counted from the
+        continued run's ``pages_fetched`` (the manager's budget counts a run's pages across resumes)."""
         if self._refuse_while_quitting():
             return
-        self._act(lambda: self.manager.start(username, mode, max_pages=max_pages if max_pages > 0 else None))
+        self._act(lambda: self._start(username, mode, more_pages, list(steps) or None, resume_unfinished))
+
+    def _start(self, username: str, mode: str, more_pages: int, steps: list[str] | None,
+               resume_unfinished: bool) -> None:
+        if more_pages > 0 and resume_unfinished:
+            with self.session_factory() as s:
+                prior = continuable_run(s, username, mode, steps)
+                prior = None if prior is None else (prior.id, prior.pages_fetched)
+            if prior is not None:
+                self.manager.resume(prior[0], max_pages=prior[1] + more_pages)
+                return
+            resume_unfinished = False   # nothing to continue: the budget was counted for a new run
+        self.manager.start(username, mode, steps, resume_unfinished=resume_unfinished,
+                           max_pages=more_pages if more_pages > 0 else None)
 
     @Slot(int, int)
-    def resume(self, run_id: int, max_pages: int) -> None:
-        """Resume a run. ``max_pages`` counts the run's pages across resumes, so the caller passes
-        ``pages_fetched + N`` for "N more pages"; <= 0: no budget."""
+    def resume(self, run_id: int, more_pages: int) -> None:
+        """Resume a run; ``more_pages`` > 0: pause after that many more pages (the budget passed on is
+        the run's ``pages_fetched + more_pages``); <= 0: no budget."""
         if self._refuse_while_quitting():
             return
-        self._act(lambda: self.manager.resume(run_id, max_pages=max_pages if max_pages > 0 else None))
+        self._act(lambda: self._resume(run_id, more_pages))
+
+    def _resume(self, run_id: int, more_pages: int) -> None:
+        max_pages = None
+        if more_pages > 0:
+            with self.session_factory() as s:
+                run = s.get(CollectionRun, run_id)
+                if run is None:
+                    raise LookupError(f"no run {run_id}")
+                max_pages = run.pages_fetched + more_pages
+        self.manager.resume(run_id, max_pages=max_pages)
 
     @Slot()
     def stop(self) -> None:
         """Stop the active run after the current page."""
         self._act(self.manager.stop)
+
+    @Slot(str, bool)
+    def setEventFilter(self, min_level: str, current_run_only: bool) -> None:
+        """Show events of ``min_level`` and above ("" = every level), of the shown run only or of all
+        runs; reloads the list at once."""
+        self._event_filter = (min_level, current_run_only)
+        self._event_key = None
+        if self.manager is not None:
+            self.poll()
 
     def _refuse_while_quitting(self) -> bool:
         if self._quitting:
@@ -207,22 +248,34 @@ class BackendWorker(QObject):
         snap = model.snapshot(self.session_factory, self.settings, self.manager)
         if snap.needs_recovery and self.manager is not None and self.manager.recover():
             snap = model.snapshot(self.session_factory, self.settings, self.manager)
+        min_level, current_only = self._event_filter
+        key = (min_level or None, snap.run["id"] if current_only and snap.run else None)
+        reset = key != self._event_key
         with self.session_factory() as s:
-            if self._last_event_id is None:
-                events = model.events_since(s, None, limit=EVENT_BACKLOG)
-            else:
-                events = model.events_since(s, self._last_event_id)
+            after = None if reset else self._last_event_id
+            events = model.events_since(s, after, run_id=key[1], min_level=key[0],
+                                        limit=EVENT_BACKLOG if reset else 200)
             runs = [run_row(r) for r in model.recent_runs(s, RECENT_RUNS)]
-            # Profiles only appear with a new run, so look them up when the runs change.
-            users = [u["username"] for u in model.users(s)] if runs != self._runs else self._users
+            # Profiles only appear with a new run, and their totals change during one: look them up
+            # when the runs change.
+            if runs != self._runs:
+                profiles = model.users(s)
+                self._totals = {u["username"]: u["total_scrobbles"] for u in profiles}
+                users = [u["username"] for u in profiles]
+            else:
+                users = self._users
         notes = model.transitions(self._prev, snap)
         self._prev = snap
         if events:
             self._last_event_id = events[-1]["id"]
-        elif self._last_event_id is None:
+        elif reset:
             self._last_event_id = 0
-        self.snapshotReady.emit(snapshot_dict(snap))
-        if events:
+        self._event_key = key
+        total = self._totals.get(snap.run["username"]) if snap.run else None
+        self.snapshotReady.emit(snapshot_dict(snap, total))
+        if reset:
+            self.eventsReset.emit([event_row(e) for e in events])
+        elif events:
             self.eventsAppended.emit([event_row(e) for e in events])
         if runs != self._runs:
             self._runs = runs
@@ -263,8 +316,9 @@ def stop_backend(worker: BackendWorker, thread: QThread, timeout_ms: int = 10_00
 
 # --------------------------------------------------------------------------- plain-data conversion
 
-def snapshot_dict(snap: model.Snapshot) -> dict:
-    """The snapshot as QML-friendly scalars: 0 / "" / -1 stand for "none"."""
+def snapshot_dict(snap: model.Snapshot, total_scrobbles: int | None = None) -> dict:
+    """The snapshot as QML-friendly scalars: 0 / "" / -1 stand for "none". ``total_scrobbles``: the
+    shown run's profile total on Last.fm (``model.users``), if known."""
     run = snap.run or {}
     steps = run.get("steps") or []
     until = snap.cooldown["until"].timestamp() * 1000 if snap.cooldown else 0.0
@@ -280,6 +334,7 @@ def snapshot_dict(snap: model.Snapshot) -> dict:
         "resumableRunId": snap.resumable_run_id or 0, "cooldownUntil": until,
         "accountConfigured": snap.account_configured,
         "storedScrobbles": -1 if snap.stored_scrobbles is None else snap.stored_scrobbles,
+        "totalScrobbles": -1 if total_scrobbles is None else total_scrobbles,
         "needsRecovery": snap.needs_recovery,
     }
 

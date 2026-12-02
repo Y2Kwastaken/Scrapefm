@@ -8,6 +8,10 @@ class BrowserError(RuntimeError):
     kind: str | None = None
 
 
+class BrowserClosedError(BrowserError):
+    """The browser was closed for good (the app is quitting); it won't launch Chrome again."""
+
+
 class ChallengeNotClearedError(BrowserError):
     """The bot-detection challenge was still present after all retries."""
 

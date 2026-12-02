@@ -273,7 +273,7 @@ def test_qml_loads_without_warnings_in_every_theme_page_and_state(qapp, qt_messa
     collection.applySnapshot(snap(state="collecting", owner="other", otherPid=4242, runStatus="running"))
     qapp.processEvents()
     assert find(root, "busyBanner").property("visible") is True
-    assert find(root, "ownerLabel").property("text") == "in PID 4242"
+    assert find(root, "runMeta").property("text") == "alice · full · in PID 4242 (CLI)"
 
     until = time.time() * 1000 + (3600 + 2 * 60 + 3) * 1000
     collection.applySnapshot(snap(state="cooldown", runStatus="paused", pauseKind="captcha", cooldownUntil=until))

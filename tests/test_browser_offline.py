@@ -1,6 +1,7 @@
 """Browser-layer logic that runs without launching Chrome."""
 
 import json
+import threading
 import time
 
 import pytest
@@ -49,3 +50,134 @@ def test_cooldown_state_is_reported_without_a_browser(tmp_path):
     record_captcha(s, "https://www.last.fm/user/x")
     state = cooldown_state(s)
     assert state["url"] == "https://www.last.fm/user/x" and 3590 < state["remaining_s"] <= 3600
+
+
+# --------------------------------------------------------------------------- closed for good (no Chrome launched)
+
+class FakeChrome:
+    """Stands in for ``uc.Chrome``: records launches and quits; can hold the launch at ``gate``."""
+
+    launched: list["FakeChrome"] = []
+    gate: "threading.Event | None" = None
+    starting = None
+
+    def __init__(self, **kwargs):
+        if FakeChrome.starting is not None:
+            FakeChrome.starting.set()
+        if FakeChrome.gate is not None:
+            assert FakeChrome.gate.wait(5)
+        self.quits = 0
+        FakeChrome.launched.append(self)
+
+    def set_page_load_timeout(self, seconds):
+        pass
+
+    def execute_script(self, script):
+        return "Mozilla/5.0 Chrome/158.0.0.0" if "userAgent" in script else "ANGLE (NVIDIA)"
+
+    def quit(self):
+        self.quits += 1
+
+
+@pytest.fixture
+def fake_chrome(monkeypatch, tmp_path):
+    """Settings whose browsers launch FakeChrome; returns the settings."""
+    import lastfm_scraper.browser.stealth as stealth
+
+    FakeChrome.launched, FakeChrome.gate, FakeChrome.starting = [], None, None
+    monkeypatch.setattr(stealth.uc, "Chrome", FakeChrome)
+    return Settings(_env_file=None, captcha_cooldown=0, captcha_state_file=tmp_path / "captcha.json",
+                    profile_dir=tmp_path / "profile", debug_dump_dir=None, browser_binary="/bin/true",
+                    chrome_version_main=158, auto_login=False)
+
+
+def test_restart_relaunches_while_open(fake_chrome):
+    b = StealthBrowser(fake_chrome)
+    b.start()
+    b.restart()                                         # normal use: a fresh Chrome
+    first, second = FakeChrome.launched
+    assert first.quits == 1 and b.driver is second and second.quits == 0
+
+
+def test_quit_closes_the_browser_for_good(fake_chrome):
+    from lastfm_scraper.browser import BrowserClosedError
+
+    b = StealthBrowser(fake_chrome)
+    assert b.driver is FakeChrome.launched[0]          # the lazy property launches once
+    b.quit()
+    assert FakeChrome.launched[0].quits == 1
+    for relaunch in (lambda: b.driver, b.restart, b.start):
+        with pytest.raises(BrowserClosedError):
+            relaunch()
+    assert len(FakeChrome.launched) == 1                # never launched again
+
+
+def test_quit_while_chrome_is_starting_closes_it_once_up(fake_chrome):
+    from lastfm_scraper.browser import BrowserClosedError
+
+    FakeChrome.gate, FakeChrome.starting = threading.Event(), threading.Event()
+    b = StealthBrowser(fake_chrome)
+    errors = []
+    starter = threading.Thread(target=lambda: _capture(b.start, errors))
+    starter.start()
+    assert FakeChrome.starting.wait(5)                  # uc.Chrome() is running
+    b.quit()                                            # lands mid-launch: nothing to quit yet
+    FakeChrome.gate.set()
+    starter.join(5)
+    [chrome] = FakeChrome.launched
+    assert chrome.quits == 1 and b._driver is None
+    assert len(errors) == 1 and isinstance(errors[0], BrowserClosedError)
+
+
+def test_fetcher_close_is_final_but_failures_are_not(fake_chrome, monkeypatch):
+    from selenium.common.exceptions import WebDriverException
+
+    from lastfm_scraper.collector import BrowserFetcher, FetchError
+
+    pages = iter([WebDriverException("chrome not reachable"), "<html>ok</html>"])
+
+    def get_html(self, url):
+        page = next(pages)
+        if isinstance(page, Exception):
+            raise page
+        return page
+
+    monkeypatch.setattr(StealthBrowser, "get_html", get_html)
+    f = BrowserFetcher(fake_chrome)
+    with pytest.raises(FetchError):
+        f.fetch("https://www.last.fm/user/x")           # a crash discards the browser ...
+    assert f.fetch("https://www.last.fm/user/x") == "<html>ok</html>"    # ... and the next fetch relaunches
+    assert [c.quits for c in FakeChrome.launched] == [1, 0]
+    f.close()
+    assert FakeChrome.launched[1].quits == 1
+    with pytest.raises(FetchError, match="closed"):
+        f.fetch("https://www.last.fm/user/x")
+    assert len(FakeChrome.launched) == 2
+
+
+def test_fetcher_close_during_chrome_start(fake_chrome):
+    """The app's force-quit closes the fetcher while the collector thread is launching Chrome."""
+    from lastfm_scraper.collector import BrowserFetcher, FetchError
+
+    FakeChrome.gate, FakeChrome.starting = threading.Event(), threading.Event()
+    f = BrowserFetcher(fake_chrome)
+    errors = []
+    fetching = threading.Thread(target=lambda: _capture(lambda: f.fetch("https://www.last.fm/user/x"), errors))
+    fetching.start()
+    assert FakeChrome.starting.wait(5)
+    f.close()
+    FakeChrome.gate.set()
+    fetching.join(5)
+    [chrome] = FakeChrome.launched
+    assert chrome.quits == 1                            # Chrome did not outlive the close
+    assert len(errors) == 1 and isinstance(errors[0], FetchError)
+    with pytest.raises(FetchError):
+        f.fetch("https://www.last.fm/user/x")
+    assert len(FakeChrome.launched) == 1
+
+
+def _capture(func, errors):
+    try:
+        func()
+    except Exception as exc:  # noqa: BLE001 - the test inspects it
+        errors.append(exc)

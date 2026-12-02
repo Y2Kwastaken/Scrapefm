@@ -131,7 +131,7 @@ class InstanceServer(QObject):
 class DesktopApp(QObject):
     """The window, the backend thread, the tray icon and the quit flow.
 
-    Safe quit (tray Quit, closing the window without a tray, SIGINT/SIGTERM): this app's run stops
+    Safe quit (tray or toolbar-menu Quit, closing the window without a tray, SIGINT/SIGTERM): this app's run stops
     after the current page, then the app exits; after ``force_quit_ms`` it exits anyway (the run
     stays resumable). The GUI thread never waits: the worker reports ``quitReady``."""
 
@@ -183,6 +183,7 @@ class DesktopApp(QObject):
         self.window = self.engine.rootObjects()[0]
         self.window.installEventFilter(self)
         self.window.visibilityChanged.connect(self._visibility_changed)
+        self.window.quitRequested.connect(self.request_quit)     # the toolbar menu's Quit
         self.app.aboutToQuit.connect(self._shutdown)       # also when something else quits the app
         if self.tray is not None:
             self.tray.show()

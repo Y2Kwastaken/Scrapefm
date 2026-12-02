@@ -39,6 +39,8 @@ ApplicationWindow {
     palette.dark: Qt.darker(Theme.card, 1.3)
     palette.shadow: Qt.darker(Theme.bg, 2.0)
 
+    signal quitRequested()      // the menu's Quit: the app stops this app's run after its page, then exits
+
     readonly property var pages: ["Collection", "Overview", "Insights"]
     property int currentPage: 0
 
@@ -156,10 +158,16 @@ ApplicationWindow {
                         MenuItem { objectName: "theme_Light"; text: "Light"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.name === text; onTriggered: Theme.setTheme(text) }
                     }
                     MenuSeparator {}
-                    // TODO(Phase 4): "Start at login" toggle. Quit lives in the tray menu (no tray: close the window).
+                    // TODO(Phase 4): "Start at login" toggle.
                     MenuItem {
                         text: "About"
                         onTriggered: aboutDialog.open()
+                    }
+                    MenuSeparator {}
+                    MenuItem {
+                        objectName: "quitItem"
+                        text: "Quit"
+                        onTriggered: window.quitRequested()
                     }
                 }
             }

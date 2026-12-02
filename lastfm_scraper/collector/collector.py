@@ -541,6 +541,15 @@ def latest_resumable_run(s: Session, username: str, mode: str | None = None) -> 
     return s.scalars(q).first()
 
 
+def continuable_run(s: Session, username: str, mode: str, steps: list[str] | None = None) -> CollectionRun | None:
+    """The unfinished run a start with ``resume_unfinished`` continues: the latest resumable run of
+    ``username`` in ``mode``, if it has the same steps (any steps when ``steps`` is None)."""
+    prior = latest_resumable_run(s, username, mode)
+    if prior is not None and (steps is None or list(steps) == list(prior.steps)):
+        return prior
+    return None
+
+
 def recover_interrupted(session_factory: sessionmaker[Session]) -> int:
     """Runs left 'running' by a process that died: mark them stopped (resumable)."""
     with session_factory() as s:

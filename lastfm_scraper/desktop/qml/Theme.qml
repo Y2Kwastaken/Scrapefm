@@ -54,6 +54,7 @@ QtObject {
     readonly property color warnTint: light ? "#FDF3D8" : "#4A3F1F"
     readonly property color err: light ? "#C01C28" : "#FF7B63"
     readonly property color errTint: light ? "#FBE7E8" : "#4A2424"
+    readonly property color accentTint: Qt.rgba(accent.r, accent.g, accent.b, light ? 0.12 : 0.22)
 
     // State dots (toolbar, later the tray icon).
     readonly property color dotRunning: "#26A269"
@@ -79,7 +80,10 @@ QtObject {
     readonly property int cardRadius: 12
     readonly property int buttonHeight: 34
     readonly property int buttonRadius: 6
+    readonly property int bannerRadius: 10
     readonly property int rowHeight: 36
+    readonly property int eventRowHeight: 30
+    readonly property real disabledOpacity: 0.45
     readonly property int toolbarHeight: 46
 
     readonly property string monoFamily: "monospace"

@@ -30,6 +30,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from types import TracebackType
@@ -45,6 +46,7 @@ from lastfm_scraper import cooldown
 from lastfm_scraper.browser import auth
 from lastfm_scraper.browser.errors import (
     BlockedError,
+    BrowserClosedError,
     BrowserError,
     CaptchaCooldownError,
     CaptchaRequiredError,
@@ -119,6 +121,8 @@ class StealthBrowser:
         self.binary = find_browser_binary(self.settings.browser_binary)
         self.version_main = self.settings.chrome_version_main or detect_major_version(self.binary)
         self._driver: uc.Chrome | None = None
+        self._closed = False                    # quit() was called: never launch Chrome again
+        self._lifecycle = threading.Lock()      # quit() may come from another thread (the app's force-quit)
         self._last_nav = 0.0
         self.logged_in = False
         self._logging_in = False
@@ -143,10 +147,11 @@ class StealthBrowser:
     def start(self) -> None:
         if self._driver is not None:
             return
+        self._check_open()
         self.check_captcha_cooldown()
         log.info("Starting Chrome (%s, major=%s)", self.binary, self.version_main)
         self.settings.profile_dir.mkdir(parents=True, exist_ok=True)
-        self._driver = uc.Chrome(
+        driver = uc.Chrome(
             options=self._build_options(),
             browser_executable_path=self.binary,
             driver_executable_path=self.settings.chromedriver_path,
@@ -155,28 +160,45 @@ class StealthBrowser:
             headless=True,
             use_subprocess=True,
         )
-        self._driver.set_page_load_timeout(self.settings.page_load_timeout)
+        with self._lifecycle:
+            closed = self._closed
+            if not closed:
+                self._driver = driver
+        if closed:                              # quit() landed while Chrome was starting: close it now
+            _quit_quietly(driver)
+            raise BrowserClosedError("the browser was closed while Chrome was starting")
+        driver.set_page_load_timeout(self.settings.page_load_timeout)
         w, h = self.settings.screen_size
         if (w, h) != (1920, 1080):  # undetected-chromedriver forces 1920x1080
-            self._driver.set_window_size(w, h)
-        if "Headless" in self._driver.execute_script("return navigator.userAgent"):
+            driver.set_window_size(w, h)
+        if "Headless" in driver.execute_script("return navigator.userAgent"):
             log.warning("User-Agent still says HeadlessChrome (Chrome version unknown?); "
                         "set LASTFM_CHROME_VERSION_MAIN")
-        self._check_webgl(self._driver)
+        self._check_webgl(driver)
         if self.settings.auto_login and self.has_credentials:
             self.ensure_logged_in()
 
     def quit(self) -> None:
-        if self._driver is not None:
-            try:
-                self._driver.quit()
-            except Exception:  # noqa: BLE001 - best effort shutdown
-                log.debug("driver.quit() failed", exc_info=True)
-            self._driver = None
+        """Close Chrome for good: afterwards ``start``, ``driver`` and ``restart`` raise
+        BrowserClosedError, and a Chrome that is still starting is closed as soon as it is up."""
+        with self._lifecycle:
+            self._closed = True
+        self._quit_driver()
 
     def restart(self) -> None:
-        self.quit()
+        self._check_open()
+        self._quit_driver()
         self.start()
+
+    def _quit_driver(self) -> None:
+        with self._lifecycle:
+            driver, self._driver = self._driver, None
+        if driver is not None:
+            _quit_quietly(driver)
+
+    def _check_open(self) -> None:
+        if self._closed:
+            raise BrowserClosedError("the browser was closed")
 
     # ------------------------------------------------------------------ captcha guard
 
@@ -435,3 +457,10 @@ class StealthBrowser:
             log.info("Saved debug dump to %s.{html,png}", stem)
         except Exception:  # noqa: BLE001
             log.debug("debug dump failed", exc_info=True)
+
+
+def _quit_quietly(driver: uc.Chrome) -> None:
+    try:
+        driver.quit()
+    except Exception:  # noqa: BLE001 - best effort shutdown
+        log.debug("driver.quit() failed", exc_info=True)

@@ -9,7 +9,7 @@ from collections.abc import Callable
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from lastfm_scraper.collector.collector import RESUMABLE, Collector, latest_resumable_run, recover_interrupted
+from lastfm_scraper.collector.collector import RESUMABLE, Collector, continuable_run, recover_interrupted
 from lastfm_scraper.collector.fetcher import Fetcher
 from lastfm_scraper.collector.lock import CollectorLock
 from lastfm_scraper.config import Settings, get_settings
@@ -68,8 +68,8 @@ class CollectionManager:
                 run_id, resumed = None, False
                 if resume_unfinished:
                     with self.session_factory() as s:
-                        prior = latest_resumable_run(s, username, mode)
-                        if prior is not None and (steps is None or list(steps) == list(prior.steps)):
+                        prior = continuable_run(s, username, mode, steps)
+                        if prior is not None:
                             run_id, resumed = prior.id, True
                 if run_id is None:
                     run_id = collector.create_run(username, mode, steps)

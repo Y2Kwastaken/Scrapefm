@@ -1,5 +1,6 @@
 from lastfm_scraper.browser.errors import (
     BlockedError,
+    BrowserClosedError,
     BrowserError,
     CaptchaCooldownError,
     CaptchaRequiredError,
@@ -13,6 +14,7 @@ __all__ = [
     "StealthBrowser",
     "BrowserError",
     "BlockedError",
+    "BrowserClosedError",
     "CaptchaCooldownError",
     "CaptchaRequiredError",
     "ChallengeNotClearedError",
