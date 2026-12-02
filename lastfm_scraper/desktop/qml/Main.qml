@@ -1,0 +1,192 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import LastfmScrape
+import "components"
+
+ApplicationWindow {
+    id: window
+    objectName: "mainWindow"
+
+    width: 1040
+    height: 720
+    minimumWidth: 820
+    minimumHeight: 560
+    visible: true        // TODO(2b): stay hidden with --hidden (tray), close to tray
+    title: "Last.fm Scrape"
+    color: Theme.bg
+
+    // Fusion draws its controls (menus, scroll bars, buttons) from this palette.
+    palette.window: Theme.bg
+    palette.windowText: Theme.text
+    palette.base: Theme.card
+    palette.alternateBase: Theme.raised
+    palette.text: Theme.text
+    palette.button: Theme.raised
+    palette.buttonText: Theme.text
+    palette.brightText: Theme.buttonText
+    palette.highlight: Theme.button
+    palette.highlightedText: Theme.buttonText
+    palette.accent: Theme.accent
+    palette.link: Theme.accentText
+    palette.linkVisited: Theme.accentText
+    palette.placeholderText: Theme.dim
+    palette.toolTipBase: Theme.raised
+    palette.toolTipText: Theme.text
+    palette.light: Qt.lighter(Theme.raised, 1.3)
+    palette.midlight: Theme.raised
+    palette.mid: Theme.border
+    palette.dark: Qt.darker(Theme.card, 1.3)
+    palette.shadow: Qt.darker(Theme.bg, 2.0)
+
+    readonly property var pages: ["Collection", "Overview", "Insights"]
+    property int currentPage: 0
+
+    // Wall-clock time for the cooldown countdown; ticks only while a cooldown is shown.
+    property double now: Date.now()
+    Timer {
+        interval: 1000
+        repeat: true
+        running: Collection.cooldownUntil > 0
+        triggeredOnStart: true
+        onTriggered: window.now = Date.now()
+    }
+
+    function stateText() {
+        if (!Collection.ready)
+            return "Starting…"
+        var run = Collection.runId
+        var resumable = Collection.runStatus === "paused" || Collection.runStatus === "stopped"
+                ? run : Collection.resumableRunId
+        switch (Collection.state) {
+        case "collecting":
+            return Collection.owner === "other" ? "Collecting in PID " + Collection.otherPid + " · run #" + run
+                                                : "Collecting · run #" + run
+        case "stopping":
+            return "Stopping · run #" + run
+        case "cooldown":
+            return "Cooldown " + Theme.countdown(Collection.cooldownUntil - now)
+        case "paused":
+            return resumable > 0 ? "Paused · run #" + resumable + " resumable" : "Paused"
+        case "error":
+            return "Error · run #" + run + " failed"
+        default:
+            return "Idle"
+        }
+    }
+
+    header: ToolBar {
+        implicitHeight: Theme.toolbarHeight
+        background: Rectangle {
+            color: Theme.card
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: Theme.border
+            }
+        }
+
+        Item {
+            anchors.fill: parent
+            anchors.leftMargin: Theme.windowMargin
+            anchors.rightMargin: Theme.unit
+
+            RowLayout {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, switcher.x - Theme.cardPadding)
+                spacing: Theme.unit + 2
+
+                StatusDot {
+                    objectName: "stateDot"
+                    collectionState: Collection.state
+                }
+                Label {
+                    objectName: "stateLabel"
+                    text: window.stateText()
+                    color: Theme.text
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
+                }
+            }
+
+            Row {
+                id: switcher
+                anchors.centerIn: parent
+                spacing: 2
+
+                ButtonGroup { id: pageGroup }
+                Repeater {
+                    model: window.pages
+                    SegmentButton {
+                        required property string modelData
+                        required property int index
+                        objectName: "page_" + modelData
+                        text: modelData
+                        ButtonGroup.group: pageGroup
+                        checked: window.currentPage === index
+                        onClicked: window.currentPage = index
+                    }
+                }
+            }
+
+            ToolButton {
+                id: menuButton
+                objectName: "menuButton"
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                text: "☰"
+                font.pixelSize: 18
+                onClicked: mainMenu.popup(menuButton, menuButton.width - mainMenu.width, menuButton.height)
+
+                Menu {
+                    id: mainMenu
+
+                    Menu {
+                        title: "Theme"
+                        // One item per Theme.names entry; written out so each has an objectName.
+                        ButtonGroup { id: themeGroup }
+                        MenuItem { objectName: "theme_Graphite"; text: "Graphite"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.name === text; onTriggered: Theme.setTheme(text) }
+                        MenuItem { objectName: "theme_Midnight"; text: "Midnight"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.name === text; onTriggered: Theme.setTheme(text) }
+                        MenuItem { objectName: "theme_OLED Black"; text: "OLED Black"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.name === text; onTriggered: Theme.setTheme(text) }
+                        MenuItem { objectName: "theme_Rosewood"; text: "Rosewood"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.name === text; onTriggered: Theme.setTheme(text) }
+                        MenuItem { objectName: "theme_Violet"; text: "Violet"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.name === text; onTriggered: Theme.setTheme(text) }
+                        MenuItem { objectName: "theme_Light"; text: "Light"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.name === text; onTriggered: Theme.setTheme(text) }
+                    }
+                    MenuSeparator {}
+                    // TODO(2b): "Start at login" toggle and Quit go here.
+                    MenuItem {
+                        text: "About"
+                        onTriggered: aboutDialog.open()
+                    }
+                }
+            }
+        }
+    }
+
+    StackLayout {
+        objectName: "pages"
+        anchors.fill: parent
+        currentIndex: window.currentPage
+
+        CollectionPage { now: window.now }
+        OverviewPage {}
+        InsightsPage {}
+    }
+
+    Dialog {
+        id: aboutDialog
+        title: "About"
+        anchors.centerIn: parent
+        modal: true
+        standardButtons: Dialog.Close
+
+        Label {
+            text: "Last.fm Scrape " + Qt.application.version
+                  + "\nCollects a Last.fm profile's listening history into SQLite."
+            color: Theme.text
+        }
+    }
+}

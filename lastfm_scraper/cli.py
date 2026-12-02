@@ -192,6 +192,21 @@ def _manual_login(args: argparse.Namespace) -> int:
     return subprocess.call(cmd)
 
 
+DESKTOP_INSTALL_HINT = "install with: uv pip install --python .venv/bin/python -e '.[desktop]'"
+
+
+def _app(args: argparse.Namespace) -> int:
+    """The desktop app; Qt is imported only here (the ``desktop`` extra)."""
+    try:
+        from lastfm_scraper.desktop.app import main as app_main
+    except ImportError as exc:
+        if (exc.name or "").split(".")[0] not in ("PySide6", "shiboken6"):
+            raise
+        print(f"error: the desktop app needs PySide6 ({exc})\n{DESKTOP_INSTALL_HINT}", file=sys.stderr)
+        return 1
+    return app_main(["--hidden"] if args.hidden else [])
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="lastfm-scrape")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -239,6 +254,10 @@ def main(argv: list[str] | None = None) -> int:
     srv.add_argument("--allow-unauthenticated", action="store_true",
                      help="permit a non-loopback --host without LASTFM_API_TOKEN (not recommended)")
     srv.set_defaults(func=_serve)
+
+    app = sub.add_parser("app", help="Open the desktop app (needs the 'desktop' extra)")
+    app.add_argument("--hidden", action="store_true", help="start in the tray (accepted; the tray comes later)")
+    app.set_defaults(func=_app)
 
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,

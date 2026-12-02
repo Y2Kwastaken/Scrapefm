@@ -2,6 +2,8 @@
 
 import ast
 import os
+import subprocess
+import sys
 import threading
 from datetime import timedelta
 from pathlib import Path
@@ -11,6 +13,7 @@ from pydantic import SecretStr
 from sqlalchemy import select
 
 import lastfm_scraper.desktop
+from lastfm_scraper import cli
 from lastfm_scraper.collector import CallableFetcher, CollectionManager, Collector
 from lastfm_scraper.collector.lock import CollectorLock
 from lastfm_scraper.config import is_valid_username
@@ -214,6 +217,21 @@ def test_login_pause_notification(session_factory, settings, site):
         Notification("login", "Login needed", f"Login needed: run #{run_id} paused. Use Manual login.")]
 
 
+@pytest.mark.parametrize("kind", ["blocked", "challenge", "rate_limited", "cooldown"])
+def test_other_access_challenge_pauses_notify_generically(session_factory, settings, site, kind):
+    site.challenge_at[2] = kind
+    before = snapshot(session_factory, settings)
+    run_id, status = run_collector(session_factory, site, settings)
+    assert status == "paused"
+    cur = snapshot(session_factory, settings)
+    assert cur.pause_kind == kind
+    reason = cur.run["pause_reason"]
+    assert reason.startswith(f"{kind}: ")
+    assert transitions(before, cur) == [
+        Notification("blocked", f"Run #{run_id} paused", f"Run #{run_id} paused: {reason}. Resume later.")]
+    assert transitions(cur, snapshot(session_factory, settings)) == []
+
+
 def test_failed_notification_uses_the_first_line(session_factory, settings, site):
     site.broken_at.update({1, 2})
     before = snapshot(session_factory, settings)
@@ -307,8 +325,10 @@ def test_recent_runs_and_users(session_factory, settings, site):
 
 # --------------------------------------------------------------------------- package rules
 
-def test_desktop_package_does_not_import_qt():
-    for path in Path(lastfm_scraper.desktop.__file__).parent.glob("*.py"):
+def test_desktop_model_does_not_import_qt():
+    """The model (and the package itself) stay Qt-free; only app/worker/bridge import PySide6."""
+    pkg = Path(lastfm_scraper.desktop.__file__).parent
+    for path in (pkg / "__init__.py", pkg / "model.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         names = [a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names]
         names += [n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)]
@@ -322,3 +342,18 @@ def test_desktop_package_does_not_import_qt():
 ])
 def test_is_valid_username(name, ok):
     assert is_valid_username(name) is ok
+
+
+def test_cli_does_not_import_qt():
+    code = "import sys, lastfm_scraper.cli; sys.exit(any(m.split('.')[0] == 'PySide6' for m in sys.modules))"
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+def test_app_without_pyside6_prints_the_install_hint(monkeypatch, capsys):
+    for name in [m for m in sys.modules if m.split(".")[0] in ("PySide6", "shiboken6")]:
+        monkeypatch.setitem(sys.modules, name, None)
+    monkeypatch.setitem(sys.modules, "PySide6", None)               # importing it now fails, as if missing
+    monkeypatch.delitem(sys.modules, "lastfm_scraper.desktop.app", raising=False)
+    assert cli.main(["app"]) == 1
+    err = capsys.readouterr().err
+    assert "install with: uv pip install --python .venv/bin/python -e '.[desktop]'" in err

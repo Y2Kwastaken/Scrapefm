@@ -31,6 +31,8 @@ State = Literal["error", "cooldown", "collecting", "stopping", "paused", "idle"]
 LEVELS = ("debug", "info", "warning", "error")
 # AccessChallengeError kinds; a paused run's pause_reason is "<kind>: <message>".
 CHALLENGE_KINDS = ("captcha", "cooldown", "blocked", "challenge", "rate_limited", "login")
+# Access-challenge pauses without a notification of their own: one generic "blocked" note.
+GENERIC_PAUSE_KINDS = ("blocked", "challenge", "rate_limited", "cooldown")
 
 
 @dataclass(frozen=True)
@@ -52,7 +54,7 @@ class Snapshot:
 
 @dataclass(frozen=True)
 class Notification:
-    kind: str       # captcha | login | completed | failed | budget | cooldown_over
+    kind: str       # captcha | login | blocked | completed | failed | budget | cooldown_over
     title: str
     body: str
 
@@ -185,6 +187,9 @@ def _run_notification(run: dict, cur: Snapshot) -> Notification | None:
         return Notification("login", "Login needed", f"Login needed: run #{n} paused. Use Manual login.")
     if kind == "budget":
         return Notification("budget", f"Run #{n} paused", f"Run #{n} paused after {pages} (budget).")
+    if kind in GENERIC_PAUSE_KINDS:
+        reason = (run["pause_reason"].strip().splitlines() or [""])[0].strip()[:200].rstrip(".")
+        return Notification("blocked", f"Run #{n} paused", f"Run #{n} paused: {reason}. Resume later.")
     return None
 
 
