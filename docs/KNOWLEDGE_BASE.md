@@ -180,7 +180,7 @@ loved_removed, report_unavailable, info.
   account and the IP (keep it a throwaway account, never the user's own). One account + one
   IP + one machine = single point of failure; session expiry with a CAPTCHA on `/login` pauses
   collection until `manual-login`.
-* **Website rules:** public pages read-only; collection control only behind the token or
+* **Website rules** (superseded: the web frontend was dropped for the desktop app, §12; kept in case a site returns): public pages read-only; collection control only behind the token or
   localhost; no visitor-entered usernames (curated profile list); show data freshness, run
   state and cooldown so a stalled collector looks like old data, not a broken site.
 * **The collector is not tied to this desktop**, it needs: Chrome/Chromium + chromedriver
@@ -257,8 +257,8 @@ Every change an agent hands back should report:
 
 | Item | Status | Needs |
 |---|---|---|
-| **Web frontend** | **Approved (Dec 2026)**: Svelte + TypeScript + Vite SPA in `frontend/`, built to static files served by FastAPI at `/`; ECharts; types from `/openapi.json`. Decisions: localhost only for now (token/LAN later); Node build step OK (Node 22, npm 10 installed); built files **not** committed (README install adds `npm ci && npm run build`; `serve` still starts without a build and shows a "run npm run build" note at `/`); user switcher lists `GET /api/users` (no config list, no visitor-entered usernames). Agents develop against a **copy** of the DB or test data, never `data/lastfm.db`. The API already accepts a Vite dev server on localhost:5173. | PM: in progress |
-| Y2K_Ends full scrobble history | **Approved.** Run 3 paused at its 40-page budget: 2,000 of 187,299 scrobbles (2026 window, newest first; 1 one-off bad page, no CAPTCHA). Rest ≈ 3,700 pages ≈ 1 day without CAPTCHAs; expect several calendar days (each CAPTCHA = 6 h cooldown, no auto-resume). Afterwards: review `data/debug/*-unparsed-*.html` for quiet blocks. | After the lock commit: user runs `lastfm-scrape collect --resume 3` (re-run after each cooldown) |
+| **Desktop app** (replaces the web frontend) | **Approved (Dec 2026)**, design in §12. Svelte web frontend abandoned and removed. | PM: Phase 1 in progress |
+| Y2K_Ends full scrobble history | **Deferred (Dec 2026)**: the user can't keep the PC running for days. Run 3 stays paused at its 40-page budget: 2,000 of 187,299 scrobbles (2026 window), enough for development. Rest ≈ 3,700 pages ≈ 1 day of scraping, several calendar days with CAPTCHA cooldowns. Pacing stays as is. Capped chunks are possible anytime: `lastfm-scrape collect --resume 3 --max-pages 300` (≈ 2 h, resumable). Afterwards: review `data/debug/*-unparsed-*.html` for quiet blocks. | User decides when; open question if multi-day runs become regular: auto-resume after the CAPTCHA cooldown (conflicts with the "pause, never loop" rule → user's call) |
 | Logged-out collection test | **Done (Dec 2026).** Logged out, `/user/<u>/library` (unfiltered) serves 50 rows, but **date-filtered library pages (`?from=…&to=…`) redirect to `/login`**. So full runs (year windows) **need the account**; incremental runs (unfiltered, newest first) would work logged out. Run with a separate profile dir (`LASTFM_PROFILE_DIR=data/chrome-profile-guest LASTFM_AUTO_LOGIN=false`). Y2K_Ends job therefore runs logged in. | Small follow-up: when not logged in, a redirect to `/login` currently fails the run as ParseError ("No chartlist found") after a parse retry; it should raise `LoginError` → pause with a clear message. (When logged in, the existing re-login path already handles session loss.) |
 | Fix live-run recovery (trap 1) | Done: cross-process `fcntl.flock` collector lock; staged, message in `.git/COMMIT_MSG_collector_lock` | User runs `git commit -F` |
 | Delete `.venv.old-nosqlite` | Done (Dec 2026) | — |
@@ -277,3 +277,57 @@ Every change an agent hands back should report:
 * History of decisions: `docs/IMPLEMENTATION_REPORT.md` (0.2.0 QA pass, 12 fixed defects);
   0.3.0 debloat removed fingerprint/session diagnostics, selenium-stealth, xvfb, proxy/TZ
   settings, docs/API.md, 6 audit checks, CSV/NDJSON exports and per-page events.
+
+## 12. Desktop app (approved design, Dec 2026)
+
+Design review page (private to the user): https://claude.ai/artifact/2SUm8b61fMtyvNww5mKwJY
+
+**Decided by the user:** native desktop app, no website · PySide6 + QML (Qt Quick) · lives in
+the system tray; closing the window keeps the app and any collection running · collection
+controls first, stats later · **dark by default** with six themes kept: Graphite (default),
+Midnight, OLED Black, Rosewood, Violet, Light · stylised hand-made charts · artist images and
+album covers · an Insights view (chart gallery). All PM recommendations accepted.
+
+**Key choices**
+* Toolkit: `PySide6-Essentials>=6.8` as an optional extra `.[desktop]` (≈ 244 MB installed).
+  **Never** the `PySide6` metapackage (pulls Addons, WebEngine, PDF). Core/CLI/API deps unchanged.
+* Architecture: in-process, no HTTP. A `BackendWorker` QThread owns `CollectionManager` and the
+  session factory, polls SQLite (1 s while running, 5 s idle) via a Qt-free
+  `lastfm_scraper/desktop/model.py`, and sends snapshots to typed QML singletons through queued
+  signals. The GUI thread never touches the DB. CLI and REST API unchanged.
+* A CLI `collect` elsewhere is detected via `CollectorLock.holder_pid()` (reads `/proc/locks`,
+  **never acquires** to probe). Controls are disabled in that state; progress still shows.
+* Tray: Python `QSystemTrayIcon` + `QMenu` under `QApplication` (verified working on GNOME
+  Wayland with the AppIndicator extension). Five icon states: error > cooldown > collecting >
+  paused > idle. Menu: status line, Show, Collect now ▸, Resume #N, Stop after current page,
+  Start at login, Quit. Click toggles the window. No tray → closing quits.
+* Notifications: `QSystemTrayIcon.showMessage()`, for runs from any process: CAPTCHA pause,
+  login needed, finished, failed, budget pause, cooldown over. **Never auto-resume.**
+* Quit while collecting: stop after current page, no confirmation dialog; force-quit after 150 s.
+* Style: Qt Quick Controls **Fusion** + our own palette from `Theme.qml`. Layout: toolbar view
+  switcher Collection | Overview | Insights. Collection screen = stacked layout (controls,
+  status card, recent runs | event log). Preferences in QSettings, not `.env`.
+* Charts: hand-made QML (QtQuick.Shapes): gradient area timeline with crosshair, 24-hour
+  listening clock, ranked bars, sparkline; Insights adds artist streamgraph, weekday×hour punch
+  card, calendar heatmap, album wall, discovery bars, longest sessions, on-repeat. Chart colours
+  validated per theme (dataviz validator).
+* Images: use stored `artists.image_url` / `albums.image_url` (no schema change; all albums and
+  ~40 % of artists have one). Download each once, lazily, rate-limited, from Last.fm's image
+  server into `data/images/`. Fallback: artist photo → most-played album cover → monogram.
+  No extra page scraping for images.
+* No REST API inside the app in v1. Launch: `lastfm-scrape app [--hidden]`,
+  `--install-desktop`, "Start at login" toggle (off by default). No packaging.
+
+**Phases** (one agent task each; every phase: tests pass, audit clean, OpenAPI unchanged, CLI
+unchanged, no live scraping)
+1. Core seams + Qt-free model: `holder_pid()`, public `manager.recover()`, optional
+   `max_pages` on start/resume, shared `USERNAME_PATTERN`, `desktop/model.py`.
+2. App shell, bridge, tray, six themes, notifications, single instance, close to tray, safe quit.
+3. Full Collection screen.
+4. Desktop integration: icons, `--install-desktop`, autostart, README.
+5. Overview stats + image cache.
+6. Insights view (new queries: sessions, discovery, on-repeat, punch card, calendar).
+
+**Risks to watch:** visible Qt Quick on NVIDIA + Wayland unverified (fallback
+`QSG_RHI_BACKEND=opengl`); GNOME focus-stealing on second launch; tray depends on the
+AppIndicator extension; QML errors only at runtime (smoke tests must fail on QML warnings).
