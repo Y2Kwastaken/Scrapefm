@@ -157,7 +157,7 @@ Item {
                 visible: Overview.range === "all" && m.busiestYear !== undefined
                 spacing: Theme.cardPadding
                 Layout.fillWidth: true
-                implicitHeight: 84
+                Layout.preferredHeight: 84          // the tiles have no height of their own
 
                 function day(ms) {
                     return new Date(ms).toLocaleDateString(Qt.locale(), "d MMM yyyy")

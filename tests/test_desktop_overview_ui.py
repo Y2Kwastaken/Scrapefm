@@ -438,6 +438,14 @@ def test_year_ranges_and_all_time_milestones(qapp, overview_window):
     spin(qapp, lambda: ov.ready)
     row = find(root, "milestonesRow")
     assert row.property("visible") is True                          # "All stored"
+    spin(qapp, lambda: row.property("height") >= 80)                # laid out, not collapsed
+    for name in ("milestoneFirst", "milestoneLoyal"):
+        tile = find(root, name)
+        assert tile.property("height") >= 80
+        detail = find(tile, "tileDetail")
+        assert detail.property("y") + detail.property("height") <= tile.property("height")   # text inside
+    timeline = find(root, "timelineCard")
+    assert row.mapToItem(timeline.parentItem(), 0, row.property("height")).y() <= timeline.property("y")
     assert find(find(root, "milestoneYear"), "tileValue").property("text") == "2026"
     assert find(find(root, "milestoneLoyal"), "tileDetail").property("text").startswith("played in ")
     combo = find(root, "overviewRange")
