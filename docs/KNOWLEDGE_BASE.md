@@ -29,6 +29,10 @@ scraping the website with a headless browser, stores it in **SQLite**, and serve
 3. Defaults stay **15–30 s pacing and a 6 h CAPTCHA cooldown**. The user may change them in the
    desktop app's Scraping settings or in `.env`; agents never change the defaults, and never run
    faster than the defaults on their own.
+   *Finding (Dec 2026, user):* logged in, the app ran at one page every 2–5 s through ~70,000
+   scrobbles with no CAPTCHA; the account sign-in seems to be what matters (the early CAPTCHAs
+   came without a stable login). The defaults stay conservative on purpose; faster pacing is the
+   user's own setting.
 4. Live runs during development stay tiny (a handful of pages). Test against fixtures and the
    fake site, not Last.fm.
 5. A CAPTCHA starts the cooldown (`data/captcha-state.json`); agents don't delete it to "unblock"
