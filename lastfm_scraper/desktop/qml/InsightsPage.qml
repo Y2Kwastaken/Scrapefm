@@ -252,6 +252,117 @@ Item {
                     }
                 }
             }
+
+            // ---- 6. stories: two columns; a story without enough data hides its card
+            GridLayout {
+                objectName: "storiesGrid"
+                columns: 2
+                columnSpacing: page.gap
+                rowSpacing: page.gap
+                Layout.fillWidth: true
+                ChartCard {
+                    objectName: "erasCard"
+                    title: "Listening eras"
+                    note: "months led by one artist"
+                    visible: (Insights.stories.eras || []).length > 0
+                    bodyHeight: erasList.implicitHeight
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.alignment: Qt.AlignTop
+                    StoryList {
+                        id: erasList
+                        prefix: "eras"
+                        rows: Insights.stories.eras || []
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                    }
+                }
+                ChartCard {
+                    objectName: "obsessionsCard"
+                    title: "Obsessions"
+                    note: "heavy for two weeks, then dropped"
+                    visible: (Insights.stories.obsessions || []).length > 0
+                    bodyHeight: obsessionsList.implicitHeight
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.alignment: Qt.AlignTop
+                    StoryList {
+                        id: obsessionsList
+                        prefix: "obsessions"
+                        rows: Insights.stories.obsessions || []
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                    }
+                }
+                ChartCard {
+                    objectName: "slowBurnersCard"
+                    title: "Slow burners"
+                    note: "played steadily for a year or more"
+                    visible: (Insights.stories.slowBurners || []).length > 0
+                    bodyHeight: slowBurnersList.implicitHeight
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.alignment: Qt.AlignTop
+                    StoryList {
+                        id: slowBurnersList
+                        prefix: "slowBurners"
+                        rows: Insights.stories.slowBurners || []
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                    }
+                }
+                ChartCard {
+                    objectName: "albumDepthCard"
+                    title: "Album depth"
+                    note: "tracks played from your top albums"
+                    visible: (Insights.stories.albumDepth || []).length > 0
+                    bodyHeight: albumDepthList.implicitHeight
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.alignment: Qt.AlignTop
+                    StoryList {
+                        id: albumDepthList
+                        prefix: "albumDepth"
+                        rows: Insights.stories.albumDepth || []
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                    }
+                }
+                ChartCard {
+                    objectName: "hooksCard"
+                    title: "How fast they hooked you"
+                    note: "all time"
+                    visible: (Insights.stories.hooks || []).length > 0
+                    bodyHeight: hooksList.implicitHeight
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.alignment: Qt.AlignTop
+                    StoryList {
+                        id: hooksList
+                        prefix: "hooks"
+                        rows: Insights.stories.hooks || []
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                    }
+                }
+                ChartCard {
+                    objectName: "habitsCard"
+                    title: "Habits by year"
+                    note: "all time, local time"
+                    visible: (Insights.stories.habits || []).length > 0
+                    bodyHeight: habitsList.implicitHeight
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.alignment: Qt.AlignTop
+                    StoryList {
+                        id: habitsList
+                        prefix: "habits"
+                        rows: Insights.stories.habits || []
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                    }
+                }
+            }
         }
     }
 }

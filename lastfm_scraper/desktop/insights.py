@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from lastfm_scraper.api.services import AlbumArtist
 from lastfm_scraper.db import Album, Artist, Scrobble, Track, User
-from lastfm_scraper.desktop import images, overview, plays
+from lastfm_scraper.desktop import images, overview, plays, stories
 from lastfm_scraper.desktop.plays import DAY_S, LocalPlays, weekday
 
 STREAM_TOP = 5              # artists in the streamgraph
@@ -59,6 +59,7 @@ EMPTY = {
     "calendar": {"mode": "month", "cells": [], "edges": [2, 3, 4, 5], "max": 0},
     "discovery": {"points": [], "newTotal": 0, "peak": None},
     "sessions": {"count": 0, "median": 0, "longest": [], "axisStart": 0, "axisEnd": 24},
+    "stories": {"eras": [], "obsessions": [], "slowBurners": [], "hooks": [], "habits": [], "albumDepth": []},
 }
 
 # --------------------------------------------------------------------------- small pure helpers
@@ -233,6 +234,7 @@ def insights(session: Session, username: str, range_key: str, *, tz: tzinfo, now
         "sessions": _sessions(lp, sess),
         "albums": _albums(session, lp),
         "repeats": _repeats(session, user, rng, lp, tz),
+        "stories": stories.stories(session, lp, range_key),
     }
 
 

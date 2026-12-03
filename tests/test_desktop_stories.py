@@ -1,0 +1,118 @@
+"""Insights stories (Qt-free) on hand-built plays in Tokyo time, plus the timeline's unfinished
+period, today's plays for the tray, and the tray tooltip."""
+
+from datetime import timedelta
+
+import pytest
+
+from lastfm_scraper.desktop import model, overview
+from lastfm_scraper.desktop.tray import tooltip_text
+from tests.test_desktop_insights import NOW, TOKYO, Library, tokyo
+
+
+@pytest.fixture
+def lib(session_factory):
+    return Library(session_factory)
+
+
+def story(lib, key, range_key="all"):
+    return lib.insights(range_key)["stories"][key]
+
+
+def filler(lib, y, mo, n=11):
+    """A month with ``n`` artists, one play each: no artist reaches 10 %."""
+    for i in range(n):
+        lib.play(f"F{y}{mo}{i}", "f", tokyo(y, mo, 1 + i, 12))
+
+
+def test_eras_are_runs_of_months_led_by_one_artist(lib):
+    for mo in (1, 2, 3):
+        lib.play("Alpha", "a", tokyo(2025, mo, 2, 12), n=10, every=timedelta(hours=1))
+        lib.play("Other", "o", tokyo(2025, mo, 20, 12), n=5)
+    filler(lib, 2025, 4)
+    lib.play("Beta", "b", tokyo(2025, 5, 3, 12), n=4)          # one month only: no era
+    filler(lib, 2025, 6)
+    for mo in (7, 8):
+        lib.play("Gamma", "g", tokyo(2025, mo, 5, 12), n=8)
+    rows = story(lib, "eras")
+    assert [(r["artist"], r["start"], r["months"], r["share"]) for r in rows] == [
+        ("Alpha", "Jan 2025", 3, 67), ("Gamma", "Jul 2025", 2, 100)]
+    assert rows[0]["secondary"] == "Jan – Mar 2025 · 3 months" and rows[0]["value"] == "67 %"
+    assert story(lib, "eras", "30d") == []                     # too short a range
+
+
+def test_obsessions_need_a_burst_that_has_settled(lib):
+    lib.play("Dee", "Burst", tokyo(2025, 8, 1, 12), n=20, every=timedelta(hours=11))   # ~9 days
+    lib.play("Dee", "Burst", tokyo(2025, 10, 1, 12))                                     # 1 of 21 after
+    lib.play("Rae", "Recent", tokyo(2026, 11, 20, 12), n=20, every=timedelta(hours=11))
+    lib.play("Steady", "s", tokyo(2026, 11, 30, 12))                                     # the range's last day
+    lib.play("Spread", "Even", tokyo(2025, 1, 1, 12), n=20, every=timedelta(days=20))   # never a burst
+    rows = story(lib, "obsessions")
+    assert [(r["primary"], r["burst"], r["plays"]) for r in rows] == [("Burst", 20, 21)]
+    assert rows[0]["secondary"] == "Dee · 1 Aug 2025" and rows[0]["value"] == "20 in 14 days"
+
+
+def test_slow_burners_spread_over_a_year(lib):
+    for m in range(14):                                       # 2 plays a month for 14 months
+        y, mo = 2024 + m // 12, m % 12 + 1
+        lib.play("Slow", "Burner", tokyo(y, mo, 10, 12), n=2)
+    lib.play("Fast", "Fad", tokyo(2024, 3, 1, 12), n=15)       # one month: not slow
+    rows = story(lib, "slowBurners")
+    assert [(r["primary"], r["months"], r["plays"]) for r in rows] == [("Burner", 14, 28)]
+    assert rows[0]["secondary"] == "Slow · Jan 2024 – Feb 2025" and rows[0]["value"] == "14 months"
+
+
+def test_hooks_and_habits_need_all_stored(lib):
+    lib.play("Quick", "q", tokyo(2025, 3, 1, 10), n=50, every=timedelta(hours=1))       # 50 plays in 3 days
+    lib.play("Slowly", "s", tokyo(2024, 1, 1, 21), n=50, every=timedelta(days=2))       # 99 days
+    lib.play("Few", "f", tokyo(2025, 6, 7, 22), n=10)                                    # never 50
+    rows = story(lib, "hooks")
+    assert [(r["primary"], r["days"]) for r in rows] == [("Quick", 3), ("Slowly", 99)]
+    assert rows[0]["secondary"] == "first played 1 Mar 2025" and rows[0]["value"] == "50 plays in 3 days"
+    habits = story(lib, "habits")
+    assert [h["year"] for h in habits] == [2025, 2024]
+    h24 = habits[1]
+    assert (h24["plays"], h24["nightPct"], h24["peakHour"]) == (50, 100, 21)
+    assert story(lib, "hooks", "y2025") == [] and story(lib, "habits", "y2025") == []
+
+
+def test_album_depth(lib):
+    lib.play("Band", "One", tokyo(2026, 11, 1, 12), album="LP", n=6)
+    lib.play("Band", "Two", tokyo(2026, 11, 2, 12), album="LP", n=3)
+    lib.play("Band", "Three", tokyo(2026, 11, 3, 12), album="LP")
+    [row] = story(lib, "albumDepth")
+    assert (row["primary"], row["tracks"], row["topShare"], row["plays"]) == ("LP", 3, 60, 10)
+    assert row["secondary"] == "Band · most played: One (60 %)" and row["value"] == "3 tracks"
+
+
+def test_no_plays_no_stories(lib):
+    assert all(v == [] for v in lib.insights("all")["stories"].values())
+
+
+# --------------------------------------------------------------------------- timeline, today, tooltip
+
+def test_the_unfinished_period_is_marked(lib):
+    lib.play("A", "a", tokyo(2026, 10, 5, 12))
+    lib.play("A", "a", tokyo(2026, 12, 1, 12))
+    with lib.sf() as s:
+        tl = overview.overview(s, "alice", "all", "month", tz=TOKYO, now=NOW)["timeline"]
+        assert [p["partial"] for p in tl] == [False, False, True]          # December isn't over
+        year = overview.overview(s, "alice", "y2026", "month", tz=TOKYO, now=NOW)["timeline"]
+    assert len(year) == 12 and [p["partial"] for p in year].index(True) == 11
+
+
+def test_today_and_the_newest_play(lib, session_factory):
+    lib.play("Yesterday", "y", tokyo(2026, 12, 1, 23, 50))
+    lib.play("Now", "Song", tokyo(2026, 12, 2, 9), n=3)
+    midnight = tokyo(2026, 12, 2)
+    with session_factory() as s:
+        assert model.today(s, "ALICE", midnight) == (3, "Song – Now")
+        assert model.today(s, "nobody", midnight) == (0, "")
+        assert model.today(s, "alice", midnight + timedelta(days=1)) == (0, "Song – Now")
+
+
+def test_tray_tooltip():
+    assert tooltip_text("Idle", {}) == "Last.fm Scrape · Idle"
+    assert tooltip_text("Idle", {"todayPlays": 1, "lastPlayed": ""}) == "Last.fm Scrape · Idle\nToday: 1 play"
+    assert tooltip_text("Collecting", {"todayPlays": 1234, "lastPlayed": "Song – Band"}) == (
+        "Last.fm Scrape · Collecting\nToday: 1,234 plays · last: Song – Band")

@@ -253,6 +253,14 @@ Item {
                         objectName: "timelineChart"
                         points: Overview.timeline
                         bucket: Overview.bucket
+                        // Outside a year range, a click opens that point's year.
+                        clickable: Overview.range.charAt(0) !== "y" && Overview.years.length > 0
+                        clickHint: "Click to open %1"
+                        onPointClicked: index => {
+                            var year = new Date(points[index].t).getFullYear()
+                            if (Overview.years.indexOf(year) >= 0)
+                                Overview.setRange("y" + year)
+                        }
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                     }

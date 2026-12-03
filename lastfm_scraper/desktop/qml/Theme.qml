@@ -28,10 +28,14 @@ QtObject {
         property string theme: "Graphite"
     }
 
-    readonly property string name: palettes[store.theme] !== undefined ? store.theme : "Graphite"
+    // What the user picked: a palette name, or "System" (Light while the desktop is light, else Graphite).
+    readonly property string choice: store.theme === "System" || palettes[store.theme] !== undefined
+                                     ? store.theme : "Graphite"
+    readonly property bool systemLight: Qt.styleHints.colorScheme === Qt.ColorScheme.Light
+    readonly property string name: choice === "System" ? (systemLight ? "Light" : "Graphite") : choice
     readonly property var current: palettes[name]
     function setTheme(themeName) {
-        if (palettes[themeName] !== undefined)
+        if (themeName === "System" || palettes[themeName] !== undefined)
             store.theme = themeName
     }
 

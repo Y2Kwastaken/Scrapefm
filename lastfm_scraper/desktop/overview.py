@@ -140,6 +140,7 @@ def overview(session: Session, username: str, range_key: str, bucket: str = "", 
         "hero": hero, "artists": artist_rows, "tracks": track_rows,
         "timeline": [], "hours": hours,
         "days": days, "span": (lo, hi),        # for rebucket()
+        "now": now or datetime.now(timezone.utc),
         "milestones": milestones(session, local) if range_key == "all" else None,
     }
     return rebucket(data, bucket)
@@ -185,7 +186,7 @@ def rebucket(data: dict, bucket: str = "") -> dict:
         raise ValueError(f"bucket must be one of {BUCKETS}")
     lo, hi = data["span"]
     chosen = bucket or (default_bucket(hi - lo) if lo is not None else "day")
-    return dict(data, bucket=chosen, timeline=_timeline(data["days"], chosen, lo, hi))
+    return dict(data, bucket=chosen, timeline=_timeline(data["days"], chosen, lo, hi, data.get("now")))
 
 
 # --------------------------------------------------------------------------- helpers
@@ -261,9 +262,10 @@ def next_bucket(start: datetime, bucket: str) -> datetime:
 
 
 def _timeline(days: list[tuple[datetime, int]], bucket: str, lo: datetime | None,
-              hi: datetime | None) -> list[dict]:
+              hi: datetime | None, now: datetime | None = None) -> list[dict]:
     """Every bucket from ``lo`` to ``hi`` (empty ones as 0), rolled up from per-day counts (local
-    midnights): ``{"t": epoch ms of the bucket's start, "count"}``."""
+    midnights): ``{"t": epoch ms of the bucket's start, "count", "partial"}``; ``partial``: the
+    bucket hasn't ended at ``now`` (its count is "so far")."""
     if lo is None:
         return []
     counts: dict[float, int] = {}
@@ -274,6 +276,7 @@ def _timeline(days: list[tuple[datetime, int]], bucket: str, lo: datetime | None
     cur, last = bucket_start(lo, bucket), bucket_start(hi, bucket)
     while cur <= last:
         ts = cur.timestamp()
-        out.append({"t": ts * 1000, "count": counts.get(ts, 0)})
+        out.append({"t": ts * 1000, "count": counts.get(ts, 0),
+                    "partial": now is not None and next_bucket(cur, bucket) > now})
         cur = next_bucket(cur, bucket)
     return out

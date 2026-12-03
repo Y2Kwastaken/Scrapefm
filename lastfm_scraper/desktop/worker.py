@@ -93,6 +93,8 @@ class BackendWorker(QObject):
         self._skip_auto_resume = False              # the cooldown was ended by hand: don't resume
         self._sync_attempts: dict[str, datetime] = {}
         self._user_rows: list[dict] = []            # model.users()
+        self._today_key: tuple | None = None        # (username, stored, local date) of self._today
+        self._today: tuple[int, str] = (-1, "")
         self._born = time.monotonic()
 
     # ------------------------------------------------------------------ lifecycle (worker thread)
@@ -342,7 +344,7 @@ class BackendWorker(QObject):
         elif reset:
             self._last_event_id = 0
         self._event_key = key
-        self.snapshotReady.emit(snapshot_dict(snap, total, pace))
+        self.snapshotReady.emit(snapshot_dict(snap, total, pace, self._today_for(snap)))
         if reset:
             self.eventsReset.emit([event_row(e) for e in events])
         elif events:
@@ -358,6 +360,20 @@ class BackendWorker(QObject):
             self.profilesReady.emit(profile_rows)
         if notes:
             self.notificationsReady.emit([{"kind": n.kind, "title": n.title, "body": n.body} for n in notes])
+
+    def _today_for(self, snap: model.Snapshot) -> tuple[int, str]:
+        """Today's stored plays and the newest stored play of the shown run's profile; queried again
+        only when its stored count or the local date changes."""
+        if snap.run is None:
+            return (-1, "")
+        now = datetime.now().astimezone()
+        key = (snap.run["username"], snap.stored_scrobbles, now.date())
+        if key != self._today_key:
+            midnight = now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+            with self.session_factory() as s:
+                self._today = model.today(s, snap.run["username"], midnight)
+            self._today_key = key
+        return self._today
 
     def _retries(self, summary: automation.SessionSummary) -> int:
         with self.session_factory() as s:
@@ -670,7 +686,7 @@ def stop_backend(worker: BackendWorker, thread: QThread, timeout_ms: int = 10_00
 # --------------------------------------------------------------------------- plain-data conversion
 
 def snapshot_dict(snap: model.Snapshot, total_scrobbles: int | None = None,
-                  pace: automation.Pace | None = None) -> dict:
+                  pace: automation.Pace | None = None, today: tuple[int, str] = (-1, "")) -> dict:
     """The snapshot as QML-friendly scalars: 0 / "" / -1 stand for "none". ``total_scrobbles``: the
     shown run's profile total on Last.fm (``model.users``), if known; ``pace``: the RunMeter's."""
     run = snap.run or {}
@@ -692,6 +708,7 @@ def snapshot_dict(snap: model.Snapshot, total_scrobbles: int | None = None,
         "needsRecovery": snap.needs_recovery, "profileInUse": snap.profile_in_use,
         "pagesPerMin": pace.pages_per_min or 0.0 if pace else 0.0,
         "etaSeconds": -1.0 if pace is None or pace.eta_s is None else pace.eta_s,
+        "todayPlays": today[0], "lastPlayed": today[1],        # -1: no profile shown
     }
 
 

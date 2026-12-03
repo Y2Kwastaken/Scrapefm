@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import socket
+from datetime import datetime
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -27,7 +28,7 @@ from lastfm_scraper.collector.lock import CollectorLock
 from lastfm_scraper.collector.manager import CollectionManager, _run_summary
 from lastfm_scraper.config import Settings
 from lastfm_scraper.cooldown import cooldown_state
-from lastfm_scraper.db import CollectionEvent, CollectionRun, Scrobble, User
+from lastfm_scraper.db import Artist, CollectionEvent, CollectionRun, Scrobble, Track, User
 
 Owner = Literal["app", "other", "none"]
 State = Literal["error", "cooldown", "collecting", "stopping", "paused", "idle"]
@@ -167,6 +168,21 @@ def pause_kind(run: dict | None) -> str | None:
     if reason.startswith("page budget"):
         return "budget"
     return None
+
+
+def today(session: Session, username: str, since: datetime) -> tuple[int, str]:
+    """Plays stored for ``username`` since ``since`` (local midnight) and the newest stored play as
+    "Track – Artist" ("" without plays). Two index lookups on ``ix_scrobbles_user_played``."""
+    user_id = session.scalar(select(User.id).where(User.username_key == username.lower()))
+    if user_id is None:
+        return 0, ""
+    n = session.scalar(select(func.count()).select_from(Scrobble)
+                       .where(Scrobble.user_id == user_id, Scrobble.played_at >= since)) or 0
+    last = session.execute(select(Track.name, Artist.name).select_from(Scrobble)
+                           .join(Track, Scrobble.track_id == Track.id)
+                           .join(Artist, Track.artist_id == Artist.id).where(Scrobble.user_id == user_id)
+                           .order_by(Scrobble.played_at.desc(), Scrobble.id.desc()).limit(1)).first()
+    return n, f"{last[0]} – {last[1]}" if last else ""
 
 
 def _stored_scrobbles(s: Session, user_id: int) -> int:

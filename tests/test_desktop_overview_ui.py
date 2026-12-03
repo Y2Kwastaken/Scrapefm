@@ -448,6 +448,24 @@ def test_year_ranges_and_all_time_milestones(qapp, overview_window):
     assert row.mapToItem(timeline.parentItem(), 0, row.property("height")).y() <= timeline.property("y")
     assert find(find(root, "milestoneYear"), "tileValue").property("text") == "2026"
     assert find(find(root, "milestoneLoyal"), "tileDetail").property("text").startswith("played in ")
+    chart = find(root, "timelineChart")
+    assert chart.property("clickable") is True                       # outside a year range
+    assert datetime.fromtimestamp(ov.timeline[0]["t"] / 1000).year == 2024
+    QMetaObject.invokeMethod(chart, "pointClicked", Q_ARG(int, 0))   # 2024: not one of the profile's years
+    for _ in range(10):
+        qapp.processEvents()
+    assert ov.range == "all"
+    last = len(ov.timeline) - 1
+    assert datetime.fromtimestamp(ov.timeline[last]["t"] / 1000).year == 2026
+    QMetaObject.invokeMethod(chart, "pointClicked", Q_ARG(int, last))   # opens the point's year
+    spin(qapp, lambda: ov.range == "y2026")
+    assert chart.property("clickable") is False                      # a year range: no deeper level
+    spin(qapp, lambda: not ov.loading and ov.timeline != [])
+    n = len(ov.timeline)
+    assert chart.property("firstPartial") < n                        # the year isn't over (NOW: 2 Dec)
+    assert chart.property("dashedLine") != "M 0 0"
+    ov.setRange("all")
+    spin(qapp, lambda: ov.range == "all" and not ov.loading)
     combo = find(root, "overviewRange")
     assert combo.property("count") == 6                              # four rolling ranges + two years
     assert [combo.textAt(i) for i in (4, 5)] == ["2026", "2025"]

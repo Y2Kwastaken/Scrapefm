@@ -336,6 +336,18 @@ album covers · an Insights view (chart gallery). All PM recommendations accepte
   recap ("Your 2023 in music" etc.) and a whole-year calendar (366 days in a leap year, 53–54
   columns). "All stored" adds a milestones row: first play, busiest year and day, longest streak
   of days with plays, the artist played in the most years (`overview.milestones`).
+* Timeline: a bucket that hasn't ended is `partial` and drawn dashed ("so far" in the tooltip);
+  outside a year range a click on a point opens that point's year.
+* Insights stories (`desktop/stories.py`, Qt-free, rows ready to show; ≈ 0.2 s on 187k plays):
+  listening eras (months in a row led by one artist at ≥ 10 %, ≥ 2 months, the 8 strongest),
+  obsessions (≥ 15 plays, ≥ 70 % in 14 days, ≤ 10 % after, and ≥ 30 days settled), slow burners
+  (≥ 15 plays over ≥ 12 months, ≤ 25 % in any month), album depth (tracks played from the top
+  albums, top track share), and for "All stored" only: how fast the top artists reached 50 plays
+  and habits by year. A story without data hides its card. Album depth counts tracks *played*;
+  album tracklists aren't stored.
+* Tray tooltip: today's stored plays and the newest stored play of the shown profile (as fresh
+  as the last sync). Theme menu: "Match system" follows the desktop's light/dark preference
+  (Light, else Graphite).
 * Images: use stored `artists.image_url` / `albums.image_url` (no schema change; all albums and
   ~40 % of artists have one). Download each once, from Last.fm's image
   server into `data/images/`. Fallback: artist photo → most-played album cover → monogram.

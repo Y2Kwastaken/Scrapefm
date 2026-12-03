@@ -158,6 +158,17 @@ def dot_icon(badge: str, hollow: bool = False) -> QIcon:
 
 # --------------------------------------------------------------------------- the tray
 
+def tooltip_text(state: str, snap: dict) -> str:
+    """"Last.fm Scrape · <state>", then today's stored plays and the newest stored play, if known."""
+    text = f"Last.fm Scrape · {state}"
+    n, last = snap.get("todayPlays", -1), snap.get("lastPlayed", "")
+    if n >= 0:
+        text += f"\nToday: {n:,} {'play' if n == 1 else 'plays'}"
+        if last:
+            text += f" · last: {last}"
+    return text
+
+
 class TrayController(QObject):
     """Icon, tooltip and menu for one tray icon (``QSystemTrayIcon`` or a test double).
 
@@ -268,7 +279,7 @@ class TrayController(QObject):
             self._error_seen = True
         st = self.state()
         self.status_action.setText(st.text)
-        self.tray.setToolTip(f"Last.fm Scrape · {st.text}")
+        self.tray.setToolTip(tooltip_text(st.text, self.snap))
         if (st.badge, st.hollow) != self._shown:
             self._shown = (st.badge, st.hollow)
             self.status_action.setIcon(dot_icon(st.badge, st.hollow))

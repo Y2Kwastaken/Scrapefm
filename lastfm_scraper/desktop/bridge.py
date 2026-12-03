@@ -952,3 +952,4 @@ class Insights(QObject):
     calendar = _section("calendar", resultChanged)      # {mode: month|year, cells, edges, max}
     discovery = _section("discovery", resultChanged)    # {points: [{t, artists, new}], newTotal, peak}
     sessions = _section("sessions", resultChanged)      # {count, median, longest, axisStart, axisEnd}
+    stories = _section("stories", resultChanged)        # stories.stories(): eras, obsessions, ... as rows

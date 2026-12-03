@@ -236,6 +236,13 @@ def test_insights_render_every_theme_and_range_with_fallbacks(qapp, insights_win
     for name, prop in (("punchCard", "hoverCell"), ("streamGraph", "hoverIndex")):
         find(root, name).setProperty(prop, -1)
 
+    # Stories: a card per story with rows; one without data is hidden.
+    stories = data["stories"]
+    assert find(root, "albumDepthCard").property("visible") is bool(stories["albumDepth"]) is True
+    assert find(root, "albumDepthValue0").property("text") == stories["albumDepth"][0]["value"]
+    for key, card in (("eras", "erasCard"), ("hooks", "hooksCard"), ("habits", "habitsCard")):
+        assert find(root, card).property("visible") is bool(stories[key])
+
     # Missing images: hue fallbacks and monograms.
     art = find(root, "albumArt2")                           # Pablo Honey, not downloaded
     assert art.property("loaded") is False and find(art, "monogram").property("visible") is True

@@ -87,6 +87,10 @@ lastfm-scrape app --install-desktop   # add it to the app list with its icon (--
   URLs already stored, downloaded once from Last.fm's image CDN (a few at a time) into
   `data/images/` (`LASTFM_IMAGE_CACHE_DIR`): first the ones on screen, then, in the background,
   those of every other range and year. Delete that folder to clear the cache.
+* The Insights screen adds stories for the range: listening eras, obsessions, slow burners and
+  album depth, plus, for all stored plays, how fast your top artists hooked you and your habits by
+  year. Click a point on the Overview timeline to open that year; the period that hasn't ended is
+  dashed.
 * It lives in the tray: closing the window keeps the app and any collection running. On GNOME
   the tray needs the AppIndicator extension; without a tray, closing the window quits.
 * The ☰ menu holds the six themes (Graphite, Midnight, OLED Black, Rosewood, Violet, Light) and

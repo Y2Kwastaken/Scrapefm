@@ -32,6 +32,17 @@ Item {
     readonly property real y0: 24
     readonly property real y1: height - 22
     property int hoverIndex: -1
+    property bool clickable: false      // a click on a point sends pointClicked(index)
+    property string clickHint: ""       // shown in the tooltip while clickable, "%1" = the point's year
+    signal pointClicked(int index)
+    // The first point whose bucket hasn't ended (its count is "so far"); n if none. From there on
+    // the line is dashed.
+    readonly property int firstPartial: {
+        for (var i = 0; i < n; i++)
+            if (points[i].partial)
+                return i
+        return n
+    }
     readonly property bool effects: GraphicsInfo.api !== GraphicsInfo.Software
 
     function niceStep(raw) {
@@ -81,9 +92,14 @@ Item {
     function clampY(y) {
         return Math.max(y0, Math.min(y1, y))
     }
-    // "M x y C ..." through every point; control points clamped to the plot so the curve never dips below 0.
-    function linePath() {
-        if (n === 0 || width <= 0)
+    // "M x y C ..." through the points ``from`` to ``to`` (default: all); control points clamped to the
+    // plot so the curve never dips below 0, and taken from the whole series so pieces join smoothly.
+    function linePath(from, to) {
+        if (from === undefined) {
+            from = 0
+            to = n - 1
+        }
+        if (n === 0 || width <= 0 || to <= from && n > 1)
             return "M 0 0"
         if (n === 1)
             return "M " + x0 + " " + py(points[0].count) + " L " + x1 + " " + py(points[0].count)
@@ -92,8 +108,8 @@ Item {
             xs.push(px(i))
             ys.push(py(points[i].count))
         }
-        var d = "M " + xs[0] + " " + ys[0]
-        for (i = 0; i < n - 1; i++) {
+        var d = "M " + xs[from] + " " + ys[from]
+        for (i = from; i < to; i++) {
             var a = Math.max(0, i - 1), b = Math.min(n - 1, i + 2)
             var c1x = xs[i] + (xs[i + 1] - xs[a]) / 6, c1y = clampY(ys[i] + (ys[i + 1] - ys[a]) / 6)
             var c2x = xs[i + 1] - (xs[b] - xs[i]) / 6, c2y = clampY(ys[i + 1] - (ys[b] - ys[i]) / 6)
@@ -102,6 +118,10 @@ Item {
         return d
     }
     readonly property string line: linePath()
+    readonly property string solidLine: n === 1 ? (firstPartial === 0 ? "M 0 0" : line)
+                                                : linePath(0, Math.max(0, firstPartial - 1))
+    readonly property string dashedLine: n === 1 ? (firstPartial === 0 ? line : "M 0 0")
+                                                 : linePath(Math.max(0, firstPartial - 1), firstPartial < n ? n - 1 : 0)
     readonly property string area: n === 0 ? "M 0 0" : line + " L " + (n === 1 ? x1 : px(n - 1)) + " " + y1
                                                        + " L " + (n === 1 ? x0 : px(0)) + " " + y1 + " Z"
     readonly property var ticks: {
@@ -173,7 +193,15 @@ Item {
             fillColor: "transparent"
             capStyle: ShapePath.RoundCap
             joinStyle: ShapePath.RoundJoin
-            PathSvg { path: chart.line }
+            PathSvg { path: chart.solidLine }
+        }
+        ShapePath {                     // the period that hasn't ended: "so far"
+            strokeWidth: 2.25
+            strokeColor: Theme.accent
+            strokeStyle: ShapePath.DashLine
+            dashPattern: [2, 2.5]
+            fillColor: "transparent"
+            PathSvg { path: chart.dashedLine }
         }
     }
 
@@ -202,13 +230,13 @@ Item {
     }
     Dot {
         objectName: "peakDot"
-        visible: chart.peakIndex >= 0 && chart.maxCount > 0
+        visible: chart.peakIndex >= 0 && chart.peakIndex < chart.n && chart.maxCount > 0
         x: chart.px(Math.max(0, chart.peakIndex)) - width / 2
         y: chart.py(chart.maxCount) - height / 2
     }
     Label {
         objectName: "peakLabel"
-        visible: chart.peakIndex >= 0 && chart.maxCount > 0
+        visible: chart.peakIndex >= 0 && chart.peakIndex < chart.n && chart.maxCount > 0
         text: visible ? "Peak " + chart.number(chart.maxCount) + " · " + chart.dateLabel(chart.points[chart.peakIndex].t) : ""
         x: Math.max(chart.x0, Math.min(chart.width - width, chart.px(Math.max(0, chart.peakIndex)) - width / 2))
         y: chart.py(chart.maxCount) - height - 6
@@ -218,7 +246,7 @@ Item {
     }
     Dot {
         objectName: "lastDot"
-        visible: chart.n > 1 && chart.n - 1 !== chart.peakIndex
+        visible: chart.n > 1 && chart.n - 1 !== chart.peakIndex && chart.firstPartial === chart.n
         x: chart.px(chart.n - 1) - width / 2
         y: chart.n > 0 ? chart.py(chart.points[chart.n - 1].count) - height / 2 : 0
     }
@@ -229,7 +257,12 @@ Item {
         objectName: "timelineHover"
         anchors.fill: parent
         hoverEnabled: true
-        acceptedButtons: Qt.NoButton
+        acceptedButtons: chart.clickable ? Qt.LeftButton : Qt.NoButton
+        cursorShape: chart.clickable && chart.hoverIndex >= 0 ? Qt.PointingHandCursor : Qt.ArrowCursor
+        onClicked: {
+            if (chart.clickable && chart.hoverIndex >= 0)
+                chart.pointClicked(chart.hoverIndex)
+        }
         onPositionChanged: mouse => {
             if (chart.n === 0) {
                 chart.hoverIndex = -1
@@ -304,9 +337,17 @@ Item {
                 Label {
                     objectName: "tooltipCount"
                     text: chart.number(crosshair.point.count) + (crosshair.point.count === 1 ? " scrobble" : " scrobbles")
+                          + (crosshair.point.partial ? " so far" : "")
                     font.pixelSize: 13
                     font.bold: true
                     color: Theme.text
+                }
+                Label {
+                    objectName: "tooltipHint"
+                    visible: chart.clickable && chart.clickHint !== ""
+                    text: visible ? chart.clickHint.arg(new Date(crosshair.point.t).getFullYear()) : ""
+                    font.pixelSize: 11
+                    color: Theme.dim
                 }
             }
         }

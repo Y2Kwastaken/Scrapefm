@@ -296,6 +296,14 @@ def test_qml_loads_without_warnings_in_every_theme_page_and_state(qapp, qt_messa
             qapp.processEvents()
             assert find(root, "pages").property("currentIndex") == page_index
             root.grabWindow()                       # render, so delegates and shaders run too
+    # "Match system": Light while the desktop is light, else Graphite (offscreen: no preference).
+    QMetaObject.invokeMethod(find(root, "theme_System"), "click")
+    qapp.processEvents()
+    light = qapp.styleHints().colorScheme() == Qt.ColorScheme.Light
+    assert root.property("color") == QColor(THEMES["Light" if light else "Graphite"])
+    assert find(root, "theme_System").property("checked") is True
+    assert find(root, "theme_Graphite").property("checked") is False
+    QMetaObject.invokeMethod(find(root, "theme_Light"), "click")          # the last pick stays Light
     QMetaObject.invokeMethod(find(root, "page_Collection"), "click")
 
     for state, text in STATES:

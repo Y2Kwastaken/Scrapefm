@@ -152,12 +152,13 @@ ApplicationWindow {
                         title: "Theme"
                         // One item per Theme.names entry; written out so each has an objectName.
                         ButtonGroup { id: themeGroup }
-                        MenuItem { objectName: "theme_Graphite"; text: "Graphite"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.name === text; onTriggered: Theme.setTheme(text) }
-                        MenuItem { objectName: "theme_Midnight"; text: "Midnight"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.name === text; onTriggered: Theme.setTheme(text) }
-                        MenuItem { objectName: "theme_OLED Black"; text: "OLED Black"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.name === text; onTriggered: Theme.setTheme(text) }
-                        MenuItem { objectName: "theme_Rosewood"; text: "Rosewood"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.name === text; onTriggered: Theme.setTheme(text) }
-                        MenuItem { objectName: "theme_Violet"; text: "Violet"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.name === text; onTriggered: Theme.setTheme(text) }
-                        MenuItem { objectName: "theme_Light"; text: "Light"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.name === text; onTriggered: Theme.setTheme(text) }
+                        MenuItem { objectName: "theme_Graphite"; text: "Graphite"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.choice === text; onTriggered: Theme.setTheme(text) }
+                        MenuItem { objectName: "theme_Midnight"; text: "Midnight"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.choice === text; onTriggered: Theme.setTheme(text) }
+                        MenuItem { objectName: "theme_OLED Black"; text: "OLED Black"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.choice === text; onTriggered: Theme.setTheme(text) }
+                        MenuItem { objectName: "theme_Rosewood"; text: "Rosewood"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.choice === text; onTriggered: Theme.setTheme(text) }
+                        MenuItem { objectName: "theme_Violet"; text: "Violet"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.choice === text; onTriggered: Theme.setTheme(text) }
+                        MenuItem { objectName: "theme_Light"; text: "Light"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.choice === text; onTriggered: Theme.setTheme(text) }
+                        MenuItem { objectName: "theme_System"; text: "Match system"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.choice === "System"; onTriggered: Theme.setTheme("System") }
                     }
                     MenuItem {
                         objectName: "scrapingItem"
