@@ -56,6 +56,23 @@ QtObject {
     readonly property color errTint: light ? "#FBE7E8" : "#4A2424"
     readonly property color accentTint: Qt.rgba(accent.r, accent.g, accent.b, light ? 0.12 : 0.22)
 
+    // Chart colours (Insights). Validated with the dataviz palette validator against every theme's
+    // card colour: the dark themes pass as designed; Light gets a deeper gold (#D28E05 was 2.76:1 on
+    // white) and its own ramp (the dark one's lightest step was 1.46:1 on white), same hues.
+    // Categorical, in this order, never cycled: the streamgraph's top five artists.
+    readonly property var series: light ? ["#338CED", "#E76624", "#00A888", "#C08405", "#E24D8B"]
+                                        : ["#338CED", "#E76624", "#00A888", "#D28E05", "#E24D8B"]
+    readonly property color discoveryNew: "#E76624"     // = series[1]
+    readonly property color discoveryAll: "#808088"     // neutral, >= 3.4:1 on every card
+    // Calendar ramp, step 1 (fewest plays) to 5 (most), and the text on each step.
+    readonly property var heatRamp: light ? ["#8DB9F3", "#5A95E6", "#3F79C2", "#35659E", "#264A75"]
+                                          : ["#35659E", "#3F79C2", "#5A95E6", "#86B6F2", "#BCD8FA"]
+    readonly property var heatRampText: light ? ["#1B2A3D", "#1B2A3D", "#FFFFFF", "#FFFFFF", "#FFFFFF"]
+                                              : ["#FFFFFF", "#FFFFFF", "#FFFFFF", "#1B2A3D", "#1B2A3D"]
+    // The recap banner's glow: the accent, darkened on dark themes, a pale tint on Light.
+    readonly property color recapGlow: light ? Qt.tint(card, Qt.rgba(accent.r, accent.g, accent.b, 0.22))
+                                             : Qt.darker(accent, 2.3)
+
     // State dots (toolbar, later the tray icon).
     readonly property color dotRunning: "#26A269"
     readonly property color dotPaused: "#E5A50A"

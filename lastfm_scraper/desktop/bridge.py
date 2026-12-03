@@ -29,7 +29,7 @@ from PySide6.QtQml import QJSEngine, QmlElement, QmlSingleton, QmlUncreatable
 
 from lastfm_scraper.collector.collector import ALL_STEPS, MODES
 from lastfm_scraper.config import is_valid_username
-from lastfm_scraper.desktop import integration
+from lastfm_scraper.desktop import insights, integration
 from lastfm_scraper.desktop.overview import BUCKETS, RANGES
 
 log = logging.getLogger(__name__)
@@ -646,3 +646,142 @@ class Overview(QObject):
     heroTrackPlays = _result(int, "heroTrackPlays", 0, resultChanged)
     timeline = _result("QVariantList", "timeline", [], resultChanged)    # [{t: epoch ms of the bucket start, count}]
     hours = _result("QVariantList", "hours", [], resultChanged)          # 24 counts, local time
+
+
+# --------------------------------------------------------------------------- Insights
+
+@QmlElement
+@QmlUncreatable("AlbumWallModel comes from Insights.albums")
+class AlbumWallModel(_ImageRowsModel):
+    KEYS = ("rank", "name", "artist", "plays", "image")
+
+
+@QmlElement
+@QmlUncreatable("RepeatsModel comes from Insights.repeats")
+class RepeatsModel(_ImageRowsModel):
+    KEYS = ("rank", "name", "artist", "plays", "day", "image")
+
+
+def _section(key: str, notify: Signal, type_: str = "QVariantMap") -> Property:
+    return Property(type_, lambda self: self._data.get(key, insights.EMPTY[key]), notify=notify)
+
+
+@QmlElement
+@QmlSingleton
+class Insights(QObject):
+    """The Insights screen for QML (``Insights.recap``, ``Insights.streams``, ...).
+
+    The profile and range are the Overview's (:meth:`follow`): one selection for both screens, so
+    switching tabs keeps it. Like :class:`Overview`, the first query waits until the page is shown
+    (:meth:`setShown`), results come from ``InsightsWorker`` (queued; an older selection's are
+    dropped), and images go through ``request_image`` with answers on :attr:`imageFinished`."""
+
+    instance: Insights | None = None
+
+    resultChanged = Signal()
+    selectRequested = Signal(str, str)          # profile, range; to InsightsWorker.select
+    imageFinished = Signal(str, str)            # url, file URL ("" = failed); from the download thread
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._overview: Overview | None = None
+        self._requested: tuple | None = None
+        self._loading = False
+        self._shown = False
+        self._data: dict = {}
+        self._albums = AlbumWallModel(self)
+        self._repeats = RepeatsModel(self)
+        self.request_image = lambda url: None   # the app sets the downloader's request
+        self.imageFinished.connect(self._image_finished, Qt.ConnectionType.QueuedConnection)
+
+    @staticmethod
+    def create(engine: QJSEngine) -> Insights:
+        if Insights.instance is None:
+            Insights.instance = Insights()
+        QJSEngine.setObjectOwnership(Insights.instance, QJSEngine.ObjectOwnership.CppOwnership)
+        return Insights.instance
+
+    def follow(self, overview: Overview) -> None:
+        """Use ``overview``'s profile and range selection."""
+        if self._overview is overview:
+            return
+        if self._overview is not None:
+            self._overview.selectionChanged.disconnect(self._request)
+        self._overview = overview
+        overview.selectionChanged.connect(self._request)
+        self._request()
+
+    def attach(self, worker: QObject, overview: Overview) -> None:
+        """Wire to an InsightsWorker (on the backend thread: queued) and follow ``overview``."""
+        worker.resultReady.connect(self.applyResult)
+        self.selectRequested.connect(worker.select)
+        self.follow(overview)
+
+    def deliver_image(self, url: str, path: Path | None) -> None:
+        """The downloader's result callback (any thread)."""
+        self.imageFinished.emit(url, QUrl.fromLocalFile(str(path)).toString() if path else "")
+
+    # ------------------------------------------------------------------ from the worker
+
+    @Slot(dict)
+    def applyResult(self, result: dict) -> None:
+        if tuple(result.get("request") or ()) != self._requested:
+            return                          # an older selection's
+        self._loading = False
+        self._data = dict(result)
+        self._albums.replace(result.get("albums") or [])
+        self._repeats.replace(result.get("repeats") or [])
+        self.resultChanged.emit()
+        self._request_images()
+
+    @Slot(str, str)
+    def _image_finished(self, url: str, file_url: str) -> None:
+        if file_url:
+            self._albums.set_image(url, file_url)
+            self._repeats.set_image(url, file_url)
+        elif self._shown:
+            for nxt in dict.fromkeys(self._albums.drop(url) + self._repeats.drop(url)):
+                self.request_image(nxt)
+
+    # ------------------------------------------------------------------ from QML
+
+    @Slot(bool)
+    def setShown(self, shown: bool) -> None:
+        """The page is on screen: query (the first time for a selection) and fetch its images."""
+        if shown != self._shown:
+            self._shown = shown
+            self._request_images()
+            self._request()
+
+    @Slot()
+    def _request(self) -> None:
+        ov = self._overview
+        if not self._shown or ov is None or not ov.profile:
+            return
+        key = (ov.profile, ov.range)
+        if key == self._requested:
+            return
+        self._requested = key
+        self._loading = True
+        self.resultChanged.emit()
+        self.selectRequested.emit(*key)
+
+    def _request_images(self) -> None:
+        if self._shown and self._data:
+            for url in dict.fromkeys(self._albums.wanted() + self._repeats.wanted()):
+                self.request_image(url)
+
+    # ------------------------------------------------------------------ properties
+
+    ready = Property(bool, lambda self: bool(self._data) and not self._data.get("error"), notify=resultChanged)
+    loading = Property(bool, lambda self: self._loading, notify=resultChanged)
+    error = _result(str, "error", "", resultChanged)
+    bucket = _result(str, "bucket", "day", resultChanged)          # the streams' and discovery's bucket
+    albums = Property(QObject, lambda self: self._albums, constant=True)
+    repeats = Property(QObject, lambda self: self._repeats, constant=True)
+    recap = _section("recap", resultChanged)            # stats, headline, sentence, span (epoch ms)
+    streams = _section("streams", resultChanged)        # {artists: [{name, plays}], points: [{t, counts}]}
+    punch = _section("punch", resultChanged, "QVariantList")   # 168 counts, Monday 00:00 first, local time
+    calendar = _section("calendar", resultChanged)      # {mode: month|year, cells, edges, max}
+    discovery = _section("discovery", resultChanged)    # {points: [{t, artists, new}], newTotal, peak}
+    sessions = _section("sessions", resultChanged)      # {count, median, longest, axisStart, axisEnd}

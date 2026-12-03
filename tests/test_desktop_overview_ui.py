@@ -290,7 +290,7 @@ def test_overview_renders_every_theme_and_bucket_with_fallbacks(qapp, overview_w
     assert worker.requests == [("alice", "all", "")]
     assert find(root, "overviewEmpty").property("visible") is False
     as_of = datetime(2026, 12, 2, 3, 49, tzinfo=timezone.utc).astimezone()
-    text = find(root, "asOfLabel").property("text")
+    text = find(root, "overviewAsOf").property("text")
     assert text.startswith(f"Data as of {as_of.day} ") and text.endswith(" · sample: 25 of 100 scrobbles")
     assert find(find(root, "tileScrobbles"), "tileValue").property("text") == "25"
     assert find(find(root, "tileCoverage"), "tileValue").property("text") == "25.0 %"

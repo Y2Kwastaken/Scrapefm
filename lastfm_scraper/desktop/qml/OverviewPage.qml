@@ -10,8 +10,6 @@ import "components"
 Item {
     id: page
 
-    readonly property var rangeKeys: ["all", "12m", "30d", "7d"]
-    readonly property var rangeNames: ["All stored", "Last 12 months", "Last 30 days", "Last 7 days"]
     readonly property var buckets: ["day", "week", "month", "year"]
     readonly property bool onScreen: visible && Window.window !== null && Window.window.visible
     onOnScreenChanged: Overview.setShown(onScreen)
@@ -19,14 +17,6 @@ Item {
 
     function number(n) {
         return Number(n).toLocaleString(Qt.locale(), "f", 0)
-    }
-    function asOfText() {
-        var text = Overview.asOf > 0
-                ? "Data as of " + new Date(Overview.asOf).toLocaleString(Qt.locale(), "d MMM HH:mm")
-                : "Not collected yet"
-        if (Overview.total > 0 && Overview.stored < Overview.total)
-            text += " · sample: " + number(Overview.stored) + " of " + number(Overview.total) + " scrobbles"
-        return text
     }
 
     // No profile in the database yet.
@@ -64,51 +54,11 @@ Item {
             spacing: Theme.cardPadding
 
             // ---- 1. filters
-            RowLayout {
-                spacing: Theme.unit + 2
+            SelectionBar {
+                id: filters
+                prefix: "overview"
+                loading: Overview.loading
                 Layout.fillWidth: true
-
-                Label {
-                    text: "Profile"
-                    color: Theme.dim
-                }
-                ComboBox {
-                    objectName: "overviewProfile"
-                    model: Overview.profiles
-                    currentIndex: Overview.profiles.indexOf(Overview.profile)
-                    implicitHeight: Theme.buttonHeight
-                    Layout.preferredWidth: 180
-                    onActivated: index => Overview.setProfile(textAt(index))
-                }
-                Item { implicitWidth: Theme.unit }
-                Label {
-                    text: "Range"
-                    color: Theme.dim
-                }
-                ComboBox {
-                    objectName: "overviewRange"
-                    model: page.rangeNames
-                    currentIndex: page.rangeKeys.indexOf(Overview.range)
-                    implicitHeight: Theme.buttonHeight
-                    Layout.preferredWidth: 160
-                    onActivated: index => Overview.setRange(page.rangeKeys[index])
-                }
-                Label {
-                    objectName: "overviewLoading"
-                    visible: Overview.loading
-                    text: "Loading…"
-                    color: Theme.dim
-                    font.pixelSize: 13
-                }
-                Item { Layout.fillWidth: true }
-                Label {
-                    objectName: "asOfLabel"
-                    text: page.asOfText()
-                    color: Theme.dim
-                    font.pixelSize: 13
-                    elide: Text.ElideLeft
-                    Layout.maximumWidth: content.width * 0.55
-                }
             }
 
             StatusBanner {
@@ -136,7 +86,7 @@ Item {
                     share: Overview.heroShare
                     track: Overview.heroTrack
                     trackPlays: Overview.heroTrackPlays
-                    rangeLabel: page.rangeNames[Math.max(0, page.rangeKeys.indexOf(Overview.range))]
+                    rangeLabel: filters.rangeName
                 }
                 GridLayout {
                     x: heroRow.heroWidth + Theme.cardPadding

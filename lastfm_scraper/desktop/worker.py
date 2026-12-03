@@ -21,7 +21,7 @@ from lastfm_scraper.collector import BrowserFetcher, CollectionBusyError, Collec
 from lastfm_scraper.collector.collector import continuable_run
 from lastfm_scraper.config import Settings
 from lastfm_scraper.db import CollectionRun
-from lastfm_scraper.desktop import images, model, overview
+from lastfm_scraper.desktop import images, insights, model, overview, plays
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +32,7 @@ DB_ERROR_AFTER = 3          # failed polls in a row before the database counts a
 FORCE_CLOSE_TIMEOUT_S = 10  # force-quit: how long to wait for the browser to close
 FORCE_RUN_END_S = 5         # force-quit: then how long the run gets to record that it stopped
 OVERVIEW_REFRESH_S = 30     # a profile whose stored count grows (a run is storing plays): recomputed at most this often
+INSIGHTS_CACHE = 8          # Insights results kept per (profile, range, local date)
 
 
 class BackendWorker(QObject):
@@ -71,6 +72,8 @@ class BackendWorker(QObject):
         self._failed_polls = 0
         self._quitting = False
         self._quit_sent = False
+        # A selection's plays with their local times, shared by the Overview and Insights workers.
+        self.plays = plays.PlaysCache()
 
     # ------------------------------------------------------------------ lifecycle (worker thread)
 
@@ -355,7 +358,7 @@ class OverviewWorker(QObject):
         started = time.perf_counter()
         try:
             with self.backend.session_factory() as s:
-                data = overview.overview(s, profile, range_key, bucket, tz=tz)
+                data = overview.overview(s, profile, range_key, bucket, tz=tz, plays_cache=self.backend.plays)
         except Exception as exc:  # noqa: BLE001 - shown on the page; the next selection tries again
             log.exception("overview query failed")
             self._base_key = None
@@ -372,6 +375,86 @@ class OverviewWorker(QObject):
         self._stored = data["stored"]
         self._base, self._base_key = data, key
         self.resultReady.emit(overview_result(data, request, self.cache))
+
+
+class InsightsWorker(QObject):
+    """The Insights screen's queries, on the backend thread (a child of the :class:`BackendWorker`,
+    like :class:`OverviewWorker`, whose rules it follows): computed when QML selects a profile and
+    range, and again when the selected profile's stored count changes (at most every ``refresh_s``
+    seconds), never on a poll. Results are kept per (profile, range, local date) while the profile's
+    stored count stays the same, so switching back to a range answers without a query. The plays
+    read is shared with the Overview (``backend.plays``)."""
+
+    resultReady = Signal(dict)          # insights_result(); also on errors ({"request", "error"})
+
+    def __init__(self, backend: BackendWorker, cache: images.ImageCache | None = None, tz: tzinfo | None = None,
+                 refresh_s: float = OVERVIEW_REFRESH_S) -> None:
+        super().__init__(backend)
+        self.backend = backend
+        self.cache = cache
+        self.tz = tz                    # None: the machine's timezone, read at each computation
+        self.refresh_s = refresh_s
+        self.computations = 0           # database queries run (cached answers don't count)
+        self._selection: tuple[str, str] | None = None
+        self._stored: dict[str, int] = {}       # lower-cased profile -> stored count (profilesReady)
+        self._results: dict[tuple, tuple[int, dict]] = {}   # (profile, range, date) -> (stored, data)
+        self._last_stored: int | None = None    # the selected profile's stored count in the last result
+        self._last_at: float | None = None
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._compute)
+        backend.profilesReady.connect(self.profilesChanged)    # same thread once moved: direct
+
+    @Slot(str, str)
+    def select(self, profile: str, range_key: str) -> None:
+        self._selection = (profile, range_key)
+        self._timer.start(0)            # several selections queued at once: only the last is computed
+
+    @Slot(list)
+    def profilesChanged(self, profiles: list) -> None:
+        self._stored = {p["username"].lower(): p["stored"] for p in profiles}
+        if self._selection is None or self._last_stored is None:
+            return
+        stored = self._stored.get(self._selection[0].lower())
+        if stored is None or stored == self._last_stored:
+            return
+        if not self._timer.isActive():
+            wait = 0.0 if self._last_at is None else self._last_at + self.refresh_s - time.monotonic()
+            self._timer.start(max(0, int(wait * 1000)))
+
+    @Slot()
+    def _compute(self) -> None:
+        if self._selection is None or self.backend.session_factory is None:
+            return
+        profile, range_key = request = self._selection
+        tz = self.tz or overview.local_tz()
+        key = (profile.lower(), range_key, datetime.now(tz).date())
+        known = self._stored.get(profile.lower())
+        hit = self._results.get(key)
+        if hit is not None and (known is None or hit[0] == known):
+            self._last_stored = hit[0]
+            self.resultReady.emit(insights_result(hit[1], request, self.cache))
+            return
+        started = time.perf_counter()
+        try:
+            with self.backend.session_factory() as s:
+                data = insights.insights(s, profile, range_key, tz=tz, plays_cache=self.backend.plays)
+        except Exception as exc:  # noqa: BLE001 - shown on the page; the next selection tries again
+            log.exception("insights query failed")
+            self.resultReady.emit({"request": list(request), "error": f"{type(exc).__name__}: {exc}"})
+            return
+        finally:
+            self._last_at = time.monotonic()
+        self.computations += 1
+        log.debug("insights %s computed in %.0f ms", request, (time.perf_counter() - started) * 1000)
+        if data is None:
+            self.resultReady.emit({"request": list(request), "error": f"no stored data for {profile}"})
+            return
+        self._last_stored = data["stored"]
+        self._results[key] = (data["stored"], data)
+        while len(self._results) > INSIGHTS_CACHE:
+            del self._results[next(iter(self._results))]
+        self.resultReady.emit(insights_result(data, request, self.cache))
 
 
 def _close_quietly(fetcher: Fetcher) -> None:
@@ -439,14 +522,6 @@ def overview_result(data: dict, request: tuple, cache: images.ImageCache | None 
     candidate is cached already gets it as ``image`` (a file URL), so it shows without a fallback flash."""
     tiles, hero = data["tiles"], data["hero"] or {}
 
-    def rows(items: list[dict]) -> list[dict]:
-        out = []
-        for item in items:
-            first = item["candidates"][:1]
-            path = cache.lookup(first[0]) if cache is not None and first else None
-            out.append(dict(item, image=QUrl.fromLocalFile(str(path)).toString() if path else ""))
-        return out
-
     return {
         "request": list(request), "profile": data["profile"], "range": data["range"], "bucket": data["bucket"],
         "scrobbles": tiles["scrobbles"], "artistCount": tiles["artists"], "albumCount": tiles["albums"],
@@ -455,9 +530,28 @@ def overview_result(data: dict, request: tuple, cache: images.ImageCache | None 
         "coverage": -1.0 if tiles["coverage"] is None else float(tiles["coverage"]),
         "heroName": hero.get("name", ""), "heroPlays": hero.get("plays", 0), "heroShare": float(hero.get("share", 0.0)),
         "heroTrack": hero.get("track", ""), "heroTrackPlays": hero.get("trackPlays", 0),
-        "artists": rows(data["artists"]), "tracks": rows(data["tracks"]),
+        "artists": _with_images(data["artists"], cache), "tracks": _with_images(data["tracks"], cache),
         "timeline": data["timeline"], "hours": data["hours"],
     }
+
+
+
+def _with_images(items: list[dict], cache: images.ImageCache | None) -> list[dict]:
+    """Rows with ``image``: the file URL of their first candidate if it is cached already, else ""."""
+    out = []
+    for item in items:
+        first = item["candidates"][:1]
+        path = cache.lookup(first[0]) if cache is not None and first else None
+        out.append(dict(item, image=QUrl.fromLocalFile(str(path)).toString() if path else ""))
+    return out
+
+
+def insights_result(data: dict, request: tuple, cache: images.ImageCache | None = None) -> dict:
+    """``insights.insights()`` for QML: the same plain values, with cached images on the album wall
+    and on-repeat rows."""
+    out = {k: v for k, v in data.items() if k not in ("albums", "repeats", "total")}
+    return dict(out, request=list(request), total=-1 if data["total"] is None else data["total"],
+                albums=_with_images(data["albums"], cache), repeats=_with_images(data["repeats"], cache))
 
 
 def run_row(run: dict) -> dict:

@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from lastfm_scraper.api import services
 from lastfm_scraper.daterange import DateRange
 from lastfm_scraper.db import Album, Artist, Scrobble, Track, User
-from lastfm_scraper.desktop import images
+from lastfm_scraper.desktop import images, plays
 
 RANGES = ("all", "12m", "30d", "7d")           # All stored | Last 12 months | Last 30 days | Last 7 days
 RANGE_DAYS = {"12m": 365, "30d": 30, "7d": 7}
@@ -70,12 +70,13 @@ def default_bucket(span: timedelta) -> str:
 
 
 def overview(session: Session, username: str, range_key: str, bucket: str = "", *, tz: tzinfo,
-             now: datetime | None = None) -> dict | None:
+             now: datetime | None = None, plays_cache: plays.PlaysCache | None = None) -> dict | None:
     """Everything the Overview screen shows for one profile and range, or None for an unknown profile.
 
     ``bucket`` "" picks :func:`default_bucket` for the range's span; :func:`rebucket` switches it
     later without a query (the plays are counted per local day once, then rolled up). Image
-    candidates are usable Last.fm CDN URLs only (see :func:`images.variants`)."""
+    candidates are usable Last.fm CDN URLs only (see :func:`images.variants`). ``plays_cache``
+    shares the range's plays (local times) with the Insights screen."""
     if bucket not in ("", *BUCKETS):
         raise ValueError(f"bucket must be one of {BUCKETS}")
     user = session.scalar(select(User).where(User.username_key == username.lower()))
@@ -106,8 +107,9 @@ def overview(session: Session, username: str, range_key: str, bucket: str = "", 
                 "candidates": artist_rows[0]["candidates"]}
 
     lo, hi = _span(rng, summary, tz)
-    days = [(p["start"], p["scrobbles"]) for p in services.timeline(session, user, rng, "day", tz)["points"]]
-    hours = [h["scrobbles"] for h in services.hours(session, user, rng, tz)]
+    local = plays.plays_for(session, user, rng, tz, stored, plays_cache)
+    days = local.local_days()           # same buckets as services.timeline(..., "day", tz)
+    hours = local.hours()               # same as services.hours(..., tz)
 
     data = {
         "profile": user.username, "range": range_key, "bucket": "",
