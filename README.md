@@ -84,8 +84,9 @@ lastfm-scrape app --install-desktop   # add it to the app list with its icon (--
   7 days, or any calendar year with plays): top artist, totals, all-time milestones (all stored:
   first play, busiest year and day, longest streak, most loyal artist), scrobbles per day/week/month/year, a 24-hour listening clock (local
   time) and the top five artists and tracks. Artist photos and album covers come from the image
-  URLs already stored; the ones on screen are downloaded once, one per second, from Last.fm's image
-  CDN into `data/images/` (`LASTFM_IMAGE_CACHE_DIR`). Delete that folder to clear the cache.
+  URLs already stored, downloaded once from Last.fm's image CDN (a few at a time) into
+  `data/images/` (`LASTFM_IMAGE_CACHE_DIR`): first the ones on screen, then, in the background,
+  those of every other range and year. Delete that folder to clear the cache.
 * It lives in the tray: closing the window keeps the app and any collection running. On GNOME
   the tray needs the AppIndicator extension; without a tray, closing the window quits.
 * The ☰ menu holds the six themes (Graphite, Midnight, OLED Black, Rosewood, Violet, Light) and

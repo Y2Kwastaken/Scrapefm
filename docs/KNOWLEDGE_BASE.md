@@ -337,7 +337,7 @@ album covers · an Insights view (chart gallery). All PM recommendations accepte
   columns). "All stored" adds a milestones row: first play, busiest year and day, longest streak
   of days with plays, the artist played in the most years (`overview.milestones`).
 * Images: use stored `artists.image_url` / `albums.image_url` (no schema change; all albums and
-  ~40 % of artists have one). Download each once, lazily, rate-limited, from Last.fm's image
+  ~40 % of artists have one). Download each once, from Last.fm's image
   server into `data/images/`. Fallback: artist photo → most-played album cover → monogram.
   No extra page scraping for images. **Image cache** (`desktop/images.py`, Qt-free):
   `Settings.image_cache_dir` (default `data/images/`, `LASTFM_IMAGE_CACHE_DIR`); files
@@ -349,9 +349,14 @@ album covers · an Insights view (chart gallery). All PM recommendations accepte
   placeholders = "no image": `2a96cbd8…` (artist star; not in the DB today) and `c6f59c1e…`
   (album record; 11 stored albums). Size rewritten to `300x300` (stored: `64s` covers,
   `avatar70s` photos), with the stored size as the next candidate (some covers 404 at 300x300).
-  One downloader thread (daemon: quitting never waits), one request at a time, ≥ 1 s after the
-  previous ended, duplicates ignored while queued/in flight; only rows on screen are requested.
-  Failures in `failures.json` (`[at, ttl, reason]`): 24 h, 15 min for network trouble/5xx/429.
+  Downloader (Dec 2026, user-approved speed-up): 4 daemon threads (quitting never waits), starts
+  ≥ 0.2 s apart (the CDN serves every visitor's page; it is not the bot-protected site),
+  duplicates ignored while queued/in flight. Screen requests first; a background queue
+  (`ImagePrefetcher` on the backend thread) warms the cache with every range's rows (rolling
+  ranges, then each year), one range per 1.5 s tick, starting 20 s after launch and again after a
+  run changes a profile's stored count. Failures in `failures.json` (`[at, ttl, reason]`): 24 h,
+  15 min for network trouble/5xx/429, 90 days for 404/410 (the CDN lacks that size: straight to
+  the next candidate).
 * No REST API inside the app in v1. Launch: `lastfm-scrape app [--hidden]`,
   `--install-desktop`, "Start at login" toggle (off by default). No packaging.
 

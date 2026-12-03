@@ -357,17 +357,31 @@ def test_refused_urls_never_reach_the_network(tmp_path):
 
 def test_failures_expire_after_a_day_and_survive_a_restart(tmp_path):
     clock = Clock()
-    c = cache(tmp_path, Opener(default=urllib.error.HTTPError(big(H["a"]), 404, "x", {}, None)), clock=clock)
+    c = cache(tmp_path, Opener(default=urllib.error.HTTPError(big(H["a"]), 403, "x", {}, None)), clock=clock)
     with pytest.raises(images.ImageError):
         c.fetch(big(H["a"]))
     stored = json.loads((tmp_path / "images" / "failures.json").read_text())
-    assert stored == {big(H["a"]): [clock.now, images.FAILURE_TTL_S, "HTTP 404"]}
+    assert stored == {big(H["a"]): [clock.now, images.FAILURE_TTL_S, "HTTP 403"]}
     again = cache(tmp_path, Opener(), clock=clock)               # a new app session reads the file
     clock.now += images.FAILURE_TTL_S - 1
     assert again.failed(big(H["a"]))
     clock.now += 2
     assert not again.failed(big(H["a"]))
     assert again.fetch(big(H["a"])).is_file()
+
+
+def test_an_image_the_cdn_lacks_is_a_dead_end_for_90_days(tmp_path):
+    clock = Clock()
+    for code in (404, 410):
+        url = big(H["a"] if code == 404 else H["b"])
+        c = cache(tmp_path, Opener(default=urllib.error.HTTPError(url, code, "x", {}, None)), clock=clock)
+        with pytest.raises(images.ImageError) as exc:
+            c.fetch(url)
+        assert exc.value.missing and not exc.value.transient
+    stored = json.loads((tmp_path / "images" / "failures.json").read_text())
+    assert {v[1] for v in stored.values()} == {images.MISSING_TTL_S} == {90 * 24 * 3600}
+    clock.now += images.FAILURE_TTL_S + 1                    # still remembered after a day
+    assert c.failed(big(H["a"])) and c.failed(big(H["b"]))
 
 
 def test_network_trouble_is_retried_sooner(tmp_path):
@@ -437,28 +451,33 @@ def wait_for(condition, timeout=5.0):
         time.sleep(0.005)
 
 
-def test_downloads_are_one_at_a_time_and_spaced(tmp_path):
-    active, overlap = [0], []
+def test_downloads_overlap_up_to_the_worker_count_with_spaced_starts(tmp_path):
+    lock, active, overlap = threading.Lock(), [0], []
 
     def slow():
-        active[0] += 1
-        overlap.append(active[0])
-        time.sleep(0.05)
-        active[0] -= 1
+        with lock:
+            active[0] += 1
+            overlap.append(active[0])
+        time.sleep(0.3)
+        with lock:
+            active[0] -= 1
         return Response()
 
     opener = Opener(default=slow)
     results = []
-    d = images.ImageDownloader(cache(tmp_path, opener), lambda url, path: results.append((url, path)), spacing=0.2)
+    d = images.ImageDownloader(cache(tmp_path, opener), lambda url, path: results.append((url, path)),
+                               spacing=0.05, workers=2)
     urls = [big(h) for h in (H["a"], H["b"], H["c"])]
     for url in urls:
         d.request(url)
     wait_for(lambda: len(results) == 3)
     d.close(1)
-    assert opener.urls() == urls and max(overlap) == 1
-    starts = [c["at"] for c in opener.calls]
-    assert all(b - a >= 0.2 + 0.05 for a, b in zip(starts, starts[1:]))   # 0.2 s after the previous one ended
-    assert [url for url, _ in results] == urls and all(path.is_file() for _, path in results)
+    assert sorted(opener.urls()) == sorted(urls) and max(overlap) == 2      # two at a time, never three
+    starts = sorted(c["at"] for c in opener.calls)
+    assert all(b - a >= 0.05 - 0.005 for a, b in zip(starts, starts[1:]))  # starts spaced
+    assert starts[2] - starts[0] >= 0.3 - 0.01                              # the third waited for a free worker
+    assert sorted(url for url, _ in results) == sorted(urls) and all(path.is_file() for _, path in results)
+    assert images.WORKERS == 4 and images.SPACING_S == 0.2                  # the app's defaults
 
 
 def test_cache_hits_and_remembered_failures_answer_without_waiting(tmp_path):
@@ -468,7 +487,7 @@ def test_cache_hits_and_remembered_failures_answer_without_waiting(tmp_path):
     with pytest.raises(images.ImageError):
         c.fetch(big(H["b"]))
     results = []
-    d = images.ImageDownloader(c, lambda url, path: results.append((url, path)), spacing=30)
+    d = images.ImageDownloader(c, lambda url, path: results.append((url, path)), spacing=30, workers=1)
     started = time.monotonic()
     for url in (big(H["a"]), big(H["b"]), "http://evil.example/x.jpg"):
         d.request(url)
@@ -496,14 +515,15 @@ def test_concurrent_requests_for_one_url_are_deduplicated(tmp_path):
     wait_for(lambda: len(results) == 2)
     time.sleep(0.1)
     d.close(1)
-    assert opener.urls() == [big(H["a"]), big(H["b"])] and results == [big(H["a"]), big(H["b"])]
+    assert sorted(opener.urls()) == sorted(results) == [big(H["a"]), big(H["b"])]     # each once
 
 
 def test_close_stops_the_queue_without_waiting(tmp_path):
     gate = threading.Event()
     opener = Opener(default=lambda: (gate.wait(5), Response())[1])
     results = []
-    d = images.ImageDownloader(cache(tmp_path, opener), lambda url, path: results.append(url), spacing=0)
+    d = images.ImageDownloader(cache(tmp_path, opener), lambda url, path: results.append(url), spacing=0,
+                               workers=1)
     d.request(big(H["a"]))
     d.request(big(H["b"]))
     wait_for(lambda: len(opener.calls) == 1)
@@ -530,3 +550,40 @@ def test_image_cache_dir_setting(settings, monkeypatch):
     assert Settings(_env_file=None).image_cache_dir == DATA_DIR / "images"
     monkeypatch.setenv("LASTFM_IMAGE_CACHE_DIR", "/tmp/elsewhere")
     assert str(Settings(_env_file=None).image_cache_dir) == "/tmp/elsewhere"
+
+
+def test_prefetch_fills_the_cache_in_fallback_order_only_when_idle(tmp_path):
+    missing = urllib.error.HTTPError(big(H["a"]), 404, "x", {}, None)
+    opener = Opener(answers={big(H["a"]): missing})
+    c = cache(tmp_path, opener)
+    results = []
+    d = images.ImageDownloader(c, lambda url, path: results.append((url, path)), spacing=0, workers=1)
+    d.prefetch([big(H["a"]), small(H["a"])])            # 300x300 missing: the stored size instead
+    d.prefetch([big(H["a"]), small(H["a"])])            # the same list again: ignored
+    wait_for(lambda: c.lookup(small(H["a"])) is not None)
+    wait_for(lambda: d.pending == 0)
+    time.sleep(0.05)
+    assert opener.urls() == [big(H["a"]), small(H["a"])]
+    assert results == [(big(H["a"]), None), (small(H["a"]), c.lookup(small(H["a"])))]
+    d.prefetch([big(H["a"]), small(H["a"]), big(H["c"])])   # the dead end and the cached one: no download
+    d.prefetch([])
+    wait_for(lambda: d.pending == 0)
+    time.sleep(0.05)
+    assert len(opener.calls) == 2
+    d.close(1)
+
+
+def test_screen_requests_go_before_prefetching(tmp_path):
+    gate = threading.Event()
+    opener = Opener(answers={big(H["a"]): lambda: (gate.wait(5), Response())[1]})
+    results = []
+    d = images.ImageDownloader(cache(tmp_path, opener), lambda url, path: results.append(url), spacing=0, workers=1)
+    d.request(big(H["a"]))                              # holds the only worker
+    wait_for(lambda: len(opener.calls) == 1)
+    d.prefetch([big(H["b"])])
+    d.prefetch([big(H["c"])])
+    d.request(big(H["d"]))                              # asked later, served first
+    gate.set()
+    wait_for(lambda: len(results) == 4)
+    d.close(1)
+    assert opener.urls() == [big(H["a"]), big(H["d"]), big(H["b"]), big(H["c"])]

@@ -26,7 +26,8 @@ from lastfm_scraper.collector import Fetcher
 from lastfm_scraper.config import Settings, get_settings
 from lastfm_scraper.desktop import bridge, images, integration
 from lastfm_scraper.desktop.tray import TrayController
-from lastfm_scraper.desktop.worker import BackendWorker, InsightsWorker, OverviewWorker, start_backend, stop_backend
+from lastfm_scraper.desktop.worker import (
+    BackendWorker, ImagePrefetcher, InsightsWorker, OverviewWorker, start_backend, stop_backend)
 
 log = logging.getLogger(__name__)
 
@@ -178,6 +179,7 @@ class DesktopApp(QObject):
         self.insights = bridge.Insights()           # follows the Overview's profile and range
         self.insights_worker = InsightsWorker(self.worker, self.image_cache)
         self.insights.attach(self.insights_worker, self.overview)
+        self.prefetcher = ImagePrefetcher(self.worker)    # warms the image cache for every range
         self.downloader: images.ImageDownloader | None = None
         self.tray = (TrayController(self.collection, tray_factory(), autostart=self.autostart)
                      if tray_available else None)
@@ -208,6 +210,8 @@ class DesktopApp(QObject):
         self.thread = start_backend(w)
         self.downloader = images.ImageDownloader(self.image_cache, self._deliver_image)
         self.overview.request_image = self.insights.request_image = self.downloader.request
+        self.prefetcher.pending = lambda: self.downloader.pending
+        self.prefetcher.prefetch = self.downloader.prefetch
         self.engine = QQmlApplicationEngine()
         if not load_window(self.engine, self.collection, visible=not self.hidden, autostart=self.autostart,
                            overview=self.overview, insights=self.insights, scraping=self.scraping):
@@ -331,6 +335,7 @@ class DesktopApp(QObject):
             stop_backend(self.worker, self.thread)     # brief: shutdown only stops a timer and the engine
         if self.downloader is not None:
             self.overview.request_image = self.insights.request_image = lambda url: None
+            self.prefetcher.prefetch = lambda candidates: None
             self.downloader.close()                     # never waits for a download in flight
         if self.window is not None:
             self.window.visibilityChanged.disconnect(self._visibility_changed)

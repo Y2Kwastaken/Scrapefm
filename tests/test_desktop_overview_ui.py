@@ -451,3 +451,35 @@ def test_year_ranges_and_all_time_milestones(qapp, overview_window):
     ov.setRange("y1999")                                             # not a year Last.fm could have
     assert ov.range == "y2025"
     root.grabWindow()
+
+
+def test_prefetcher_walks_every_range_once_per_stored_count(qapp, collected, settings):
+    from lastfm_scraper.desktop.worker import ImagePrefetcher
+
+    worker = BackendWorker(settings, collected)
+    pre = ImagePrefetcher(worker, TOKYO, delay_ms=0, tick_ms=0)
+    lists, busy = [], [100]
+    pre.prefetch = lists.append
+    pre.pending = lambda: busy[0]
+    rows = [dict(profiles()[0], years=[2026])]
+    worker.profilesReady.emit(rows)
+    for _ in range(20):
+        qapp.processEvents()
+    assert pre.computed == []                                       # the downloader is busy: wait
+    busy[0] = 0
+    spin(qapp, lambda: len(pre.computed) == 5)
+    assert pre.computed == [("alice", r) for r in ("all", "12m", "30d", "7d", "y2026")]
+    with collected() as s:
+        expected = overview.overview(s, "alice", "all", tz=TOKYO)
+    first = [r["candidates"] for r in expected["artists"] + expected["tracks"] if r["candidates"]]
+    assert lists[:len(first)] == first and all(lists)
+    worker.profilesReady.emit(rows)                                 # same stored count: nothing again
+    for _ in range(20):
+        qapp.processEvents()
+    assert len(pre.computed) == 5
+    worker.profilesReady.emit([dict(rows[0], stored=26)])           # a run stored more: again
+    spin(qapp, lambda: len(pre.computed) == 10)
+    worker.profilesReady.emit([dict(rows[0], stored=0)])            # no plays: nothing
+    for _ in range(20):
+        qapp.processEvents()
+    assert len(pre.computed) == 10

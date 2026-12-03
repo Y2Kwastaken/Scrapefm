@@ -33,6 +33,9 @@ RECENT_RUNS = 20
 DB_ERROR_AFTER = 3          # failed polls in a row before the database counts as unreachable
 FORCE_CLOSE_TIMEOUT_S = 10  # force-quit: how long to wait for the browser to close
 FORCE_RUN_END_S = 5         # force-quit: then how long the run gets to record that it stopped
+PREFETCH_DELAY_MS = 20_000  # image prefetching starts this long after the first profile list ...
+PREFETCH_TICK_MS = 1_500    # ... one profile range per tick ...
+PREFETCH_MAX_PENDING = 40   # ... while the downloader has at most this many lists waiting
 OVERVIEW_REFRESH_S = 30     # a profile whose stored count grows (a run is storing plays): recomputed at most this often
 INSIGHTS_CACHE = 8          # Insights results kept per (profile, range, local date)
 
@@ -567,6 +570,81 @@ def _close_quietly(fetcher: Fetcher) -> None:
         fetcher.close()
     except Exception:  # noqa: BLE001 - best effort; the process is about to exit
         log.warning("could not close the fetcher", exc_info=True)
+
+
+class ImagePrefetcher(QObject):
+    """Warms the image cache for every screen a profile can show, on the backend thread: a child of
+    the :class:`BackendWorker`, like the Overview and Insights workers.
+
+    For each profile with plays and each range (the rolling ones, then each year with plays, newest
+    first) it computes what the Overview and Insights would show, one range per tick, and hands each
+    row's image candidates to ``prefetch`` (the downloader's background queue, which only works
+    while no screen waits). Again for a profile whose stored count changed (after a run). Waits while
+    ``pending()`` reports a long queue, and starts ``delay_ms`` after the first profile list."""
+
+    def __init__(self, backend: BackendWorker, tz: tzinfo | None = None, *, delay_ms: int = PREFETCH_DELAY_MS,
+                 tick_ms: int = PREFETCH_TICK_MS) -> None:
+        super().__init__(backend)
+        self.backend = backend
+        self.tz = tz
+        self.delay_ms, self.tick_ms = delay_ms, tick_ms
+        self.prefetch: Callable[[list[str]], None] = lambda candidates: None   # the app sets the downloader's
+        self.pending: Callable[[], int] = lambda: 0
+        self.computed: list[tuple[str, str]] = []          # (profile, range) in order (tests)
+        self._todo: list[tuple[str, int, str]] = []        # (profile, stored, range)
+        self._done: set[tuple[str, int, str]] = set()
+        self._started = False
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._tick)
+        backend.profilesReady.connect(self.profilesChanged)    # same thread once moved: direct
+
+    @Slot(list)
+    def profilesChanged(self, profiles: list) -> None:
+        todo = []
+        for p in profiles:
+            if p["stored"] <= 0:
+                continue
+            for range_key in (*overview.RANGES, *(f"y{y}" for y in p.get("years", []))):
+                key = (p["username"], p["stored"], range_key)
+                if key not in self._done:
+                    todo.append(key)
+        self._todo = todo
+        if todo and not self._timer.isActive():
+            self._timer.start(self.tick_ms if self._started else self.delay_ms)
+        self._started = True
+
+    @Slot()
+    def _tick(self) -> None:
+        if not self._todo or self.backend.session_factory is None:
+            return
+        if self.pending() > PREFETCH_MAX_PENDING:
+            self._timer.start(self.tick_ms)              # the downloader is busy: later
+            return
+        key = self._todo.pop(0)
+        self._done.add(key)
+        profile, _stored, range_key = key
+        try:
+            for candidates in self._candidates(profile, range_key):
+                self.prefetch(candidates)
+        except Exception:  # noqa: BLE001 - e.g. the database is busy: skip this range
+            log.warning("image prefetch for %s %s failed", profile, range_key, exc_info=True)
+        self.computed.append((profile, range_key))
+        if self._todo:
+            self._timer.start(self.tick_ms)
+
+    def _candidates(self, profile: str, range_key: str) -> list[list[str]]:
+        tz = self.tz or overview.local_tz()
+        shared = plays.PlaysCache(size=1)       # one load for both screens; not the screens' own cache
+        with self.backend.session_factory() as s:
+            ov = overview.overview(s, profile, range_key, tz=tz, plays_cache=shared)
+            ins = insights.insights(s, profile, range_key, tz=tz, plays_cache=shared)
+        rows = []
+        if ov is not None:
+            rows += [r["candidates"] for r in ov["artists"] + ov["tracks"]]
+        if ins is not None:
+            rows += [r["candidates"] for r in ins["albums"] + ins["repeats"]]
+        return [list(c) for c in rows if c]
 
 
 # --------------------------------------------------------------------------- thread helpers
