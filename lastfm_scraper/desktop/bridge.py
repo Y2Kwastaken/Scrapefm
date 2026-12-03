@@ -19,6 +19,7 @@ from PySide6.QtCore import (
     QObject,
     QProcess,
     Property,
+    QSettings,
     Qt,
     QUrl,
     Signal,
@@ -28,8 +29,8 @@ from PySide6.QtGui import QImage
 from PySide6.QtQml import QJSEngine, QmlElement, QmlSingleton, QmlUncreatable
 
 from lastfm_scraper.collector.collector import ALL_STEPS, MODES
-from lastfm_scraper.config import is_valid_username
-from lastfm_scraper.desktop import insights, integration
+from lastfm_scraper.config import Settings, get_settings, is_valid_username
+from lastfm_scraper.desktop import insights, integration, scraping
 from lastfm_scraper.desktop.overview import BUCKETS, RANGES
 
 log = logging.getLogger(__name__)
@@ -386,6 +387,119 @@ class Autostart(QObject):
         return self._enabled
 
     enabled = Property(bool, _get_enabled, notify=enabledChanged)
+
+
+# --------------------------------------------------------------------------- Scraping settings
+
+@QmlElement
+@QmlSingleton
+class ScrapingSettings(QObject):
+    """The "Scraping settings…" dialog's data (``ScrapingSettings.fields``, ``.values``, ``check()``).
+
+    The app's overrides live in QSettings (group ``scraping``), never in ``.env``; ``base`` is the
+    ``.env`` / built-in settings. Saving sends the overrides to the worker (:meth:`attach`), which
+    uses them for the next run started or resumed and for the cooldown at once. Like
+    :class:`Collection`, the app sets :attr:`instance`."""
+
+    instance: ScrapingSettings | None = None
+
+    changed = Signal()
+    overridesChanged = Signal(dict)     # to BackendWorker.setOverrides (queued)
+    endCooldownRequested = Signal()     # to BackendWorker.endCooldown (queued), after the user confirmed
+    failed = Signal(str)                # saving was refused or failed (the app shows it)
+
+    def __init__(self, base: Settings | None = None, store: QSettings | None = None,
+                 parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self.base = base if base is not None else get_settings()
+        self._store = store if store is not None else QSettings()
+        self._fields = scraping.describe(self.base)
+        self._overrides = self._load()
+
+    @staticmethod
+    def create(engine: QJSEngine) -> ScrapingSettings:
+        if ScrapingSettings.instance is None:
+            ScrapingSettings.instance = ScrapingSettings()
+        QJSEngine.setObjectOwnership(ScrapingSettings.instance, QJSEngine.ObjectOwnership.CppOwnership)
+        return ScrapingSettings.instance
+
+    def attach(self, worker: QObject) -> None:
+        """Wire to a BackendWorker (on another thread: queued)."""
+        self.overridesChanged.connect(worker.setOverrides)
+        self.endCooldownRequested.connect(worker.endCooldown)
+
+    @property
+    def overrides(self) -> dict:
+        """The stored overrides, as typed ``Settings`` values."""
+        return dict(self._overrides)
+
+    def _load(self) -> dict:
+        st = self._store
+        st.beginGroup(scraping.GROUP)
+        try:
+            raw = {key: st.value(key) for key in st.childKeys()}
+        finally:
+            st.endGroup()
+        return scraping.sanitize(raw, self.base)
+
+    def _write(self, overrides: dict) -> None:
+        st = self._store
+        st.remove(scraping.GROUP)
+        for key, value in overrides.items():
+            st.setValue(f"{scraping.GROUP}/{key}", value)
+        st.sync()
+        if st.status() != QSettings.Status.NoError:
+            raise OSError(f"could not write {st.fileName()}")
+
+    def _apply(self, overrides: dict) -> bool:
+        try:
+            self._write(overrides)
+        except OSError as exc:
+            log.warning("could not save the scraping settings: %s", exc)
+            self.failed.emit(f"could not save the scraping settings: {exc}")
+            return False
+        if overrides != self._overrides:
+            self._overrides = overrides
+            self.changed.emit()
+            self.overridesChanged.emit(dict(overrides))
+        return True
+
+    # ------------------------------------------------------------------ from QML
+
+    @Slot("QVariantMap", result="QVariantMap")
+    def check(self, values: dict) -> dict:
+        """``{valid, errors: [messages], invalid: [keys], warning}`` for the dialog's current texts."""
+        v = scraping.validate(values)
+        return {"valid": v.valid, "errors": list(v.errors.values()), "invalid": list(v.errors), "warning": v.warning}
+
+    @Slot("QVariantMap", result=bool)
+    def save(self, values: dict) -> bool:
+        """Store the dialog's values (only those that differ from ``.env``); refused if any is invalid."""
+        v = scraping.validate(values)
+        if not v.valid:
+            self.failed.emit("scraping settings not saved: " + "; ".join(v.errors.values()))
+            return False
+        return self._apply(scraping.overrides_for(v.values, self.base))
+
+    @Slot()
+    def reset(self) -> None:
+        """Back to the ``.env`` / built-in values: clears every override."""
+        self._apply({})
+
+    @Slot()
+    def endCooldown(self) -> None:
+        """Only after the user confirmed: the worker deletes the recorded CAPTCHA. Nothing resumes."""
+        self.endCooldownRequested.emit()
+
+    # ------------------------------------------------------------------ properties
+
+    def _get_values(self) -> dict:
+        return scraping.shown_values(scraping.effective(self.base, self._overrides))
+
+    fields = Property("QVariantMap", lambda self: self._fields, constant=True)   # key -> label, unit, hint, ...
+    values = Property("QVariantMap", _get_values, notify=changed)       # key -> effective value as shown text
+    defaults = Property("QVariantMap", lambda self: scraping.shown_values(self.base), constant=True)
+    customized = Property(bool, lambda self: bool(self._overrides), notify=changed)
 
 
 # --------------------------------------------------------------------------- Overview

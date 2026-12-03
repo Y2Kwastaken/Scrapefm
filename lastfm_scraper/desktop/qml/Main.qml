@@ -159,6 +159,11 @@ ApplicationWindow {
                         MenuItem { objectName: "theme_Violet"; text: "Violet"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.name === text; onTriggered: Theme.setTheme(text) }
                         MenuItem { objectName: "theme_Light"; text: "Light"; checkable: true; ButtonGroup.group: themeGroup; checked: Theme.name === text; onTriggered: Theme.setTheme(text) }
                     }
+                    MenuItem {
+                        objectName: "scrapingItem"
+                        text: "Scraping settings…"
+                        onTriggered: scrapingDialog.open()
+                    }
                     MenuSeparator {}
                     MenuItem {
                         objectName: "autostartItem"
@@ -190,9 +195,17 @@ ApplicationWindow {
         anchors.fill: parent
         currentIndex: window.currentPage
 
-        CollectionPage { now: window.now }
+        CollectionPage {
+            now: window.now
+            onSettingsRequested: scrapingDialog.open()
+        }
         OverviewPage {}
         InsightsPage {}
+    }
+
+    ScrapingDialog {
+        id: scrapingDialog
+        now: window.now
     }
 
     Dialog {

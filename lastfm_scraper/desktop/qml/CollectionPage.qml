@@ -8,6 +8,7 @@ import "components"
 Item {
     id: page
     property double now: Date.now()       // from the window's ticking clock
+    signal settingsRequested()            // the cooldown banner's "Settings…": the window opens the dialog
 
     readonly property bool coolingDown: Collection.cooldownUntil > now
 
@@ -48,6 +49,8 @@ Item {
             text: "CAPTCHA cooldown " + Theme.countdown(Collection.cooldownUntil - page.now) + " left (until "
                   + page.clock(Collection.cooldownUntil) + "). Start and Resume are disabled until then; "
                   + "nothing resumes automatically."
+            action: "Settings…"
+            onActionClicked: page.settingsRequested()
         }
         StatusBanner {
             objectName: "errorBanner"

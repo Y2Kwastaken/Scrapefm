@@ -32,6 +32,7 @@ class CollectionManager:
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._run_id: int | None = None
+        self._run_settings = self.settings
         self._process_lock = CollectorLock(self.settings.collector_lock_file)
         if recover:
             self.recover()
@@ -47,19 +48,27 @@ class CollectionManager:
         return self._thread is not None and self._thread.is_alive()
 
     @property
+    def run_settings(self) -> Settings:
+        """The settings of the run launched last (the active run's while one runs): the manager's own,
+        or a per-run copy (see :meth:`_settings_for`)."""
+        return self._run_settings
+
+    @property
     def stop_requested(self) -> bool:
         """A stop was requested and the run hasn't ended yet."""
         return self._stop.is_set() and self.is_running
 
     def start(self, username: str, mode: str = "incremental", steps: list[str] | None = None,
-              resume_unfinished: bool = True, max_pages: int | None = None) -> tuple[int, bool]:
+              resume_unfinished: bool = True, max_pages: int | None = None,
+              overrides: dict | None = None) -> tuple[int, bool]:
         """Start a run for ``username``; returns (run_id, resumed).
 
         With ``resume_unfinished`` a paused/stopped/failed run of the same mode is continued
         instead of starting over, so its checkpoint isn't wasted. ``max_pages`` sets the page
         budget for this run only (see ``Settings.max_pages_per_run``; it counts the run's pages
-        across resumes)."""
-        run_settings = self._settings_for(max_pages)
+        across resumes). ``overrides``: other ``Settings`` values for this run only (the desktop app's
+        scraping settings: pacing, cooldown, retries); the run keeps them until it ends."""
+        run_settings = self._settings_for(max_pages, overrides)
         with self._lock:
             self._ensure_idle()
             self._acquire_process_lock()
@@ -79,9 +88,9 @@ class CollectionManager:
                 raise
             return run_id, resumed
 
-    def resume(self, run_id: int, max_pages: int | None = None) -> int:
-        """Resume a paused/stopped/failed run; ``max_pages`` as in :meth:`start`."""
-        run_settings = self._settings_for(max_pages)
+    def resume(self, run_id: int, max_pages: int | None = None, overrides: dict | None = None) -> int:
+        """Resume a paused/stopped/failed run; ``max_pages`` and ``overrides`` as in :meth:`start`."""
+        run_settings = self._settings_for(max_pages, overrides)
         with self._lock:
             self._ensure_idle()
             self._acquire_process_lock()
@@ -168,17 +177,20 @@ class CollectionManager:
             log.warning("Marked %d interrupted run(s) as stopped; resume them explicitly", n)
         return n
 
-    def _settings_for(self, max_pages: int | None) -> Settings:
-        """Settings for one run: the manager's own, or a copy with that run's page budget."""
-        if max_pages is None:
-            return self.settings
-        if max_pages < 1:
-            raise ValueError("max_pages must be at least 1")
-        return self.settings.model_copy(update={"max_pages_per_run": max_pages})
+    def _settings_for(self, max_pages: int | None, overrides: dict | None = None) -> Settings:
+        """Settings for one run: the manager's own, or a copy with that run's ``overrides`` (already
+        validated ``Settings`` values) and page budget."""
+        update = dict(overrides or {})
+        if max_pages is not None:
+            if max_pages < 1:
+                raise ValueError("max_pages must be at least 1")
+            update["max_pages_per_run"] = max_pages
+        return self.settings.model_copy(update=update) if update else self.settings
 
     def _launch(self, run_id: int, settings: Settings) -> None:
         self._stop = threading.Event()
         self._run_id = run_id
+        self._run_settings = settings
         self._thread = threading.Thread(target=self._worker, args=(run_id, self._stop, settings),
                                         name=f"collector-run-{run_id}", daemon=True)
         self._thread.start()

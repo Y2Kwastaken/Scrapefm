@@ -17,7 +17,7 @@ scraping the website with a headless browser, stores it in **SQLite**, and serve
 * Primary profile: `emc298`. Second test profile: `Y2K_Ends` (≈ 187k scrobbles, no Pro).
 * Version **0.3.0** (signed `11fdd10`), then `60e9006` (Pro-locked reports, this file) and
   `7a2654d` (parse retry). The cross-process collector lock is staged on top.
-* Size: ~5.4k lines of app code, ~2.5k lines of tests (431 tests, all offline; Qt desktop tests skip without PySide6), 10 runtime deps.
+* Size: ~5.4k lines of app code, ~2.5k lines of tests (470 tests, all offline; Qt desktop tests skip without PySide6), 10 runtime deps.
 
 ## 2. Non-negotiable rules (hand these to every agent)
 
@@ -26,10 +26,13 @@ scraping the website with a headless browser, stores it in **SQLite**, and serve
    scraping over switching.
 2. **Never solve, bypass or outsource CAPTCHAs.** On a CAPTCHA or access challenge: record the
    event, keep collection state, **pause** — never retry in a loop.
-3. Pacing stays polite: **15–30 s between page loads** (defaults). Don't lower them.
+3. Defaults stay **15–30 s pacing and a 6 h CAPTCHA cooldown**. The user may change them in the
+   desktop app's Scraping settings or in `.env`; agents never change the defaults, and never run
+   faster than the defaults on their own.
 4. Live runs during development stay tiny (a handful of pages). Test against fixtures and the
    fake site, not Last.fm.
-5. A CAPTCHA starts a **6 h cooldown** (`data/captcha-state.json`); don't delete it to "unblock".
+5. A CAPTCHA starts the cooldown (`data/captcha-state.json`); agents don't delete it to "unblock"
+   (the user can, with the app's confirmed "End cooldown now").
 
 **Secrets & privacy**
 6. Scraper-account credentials live **only** in gitignored `.env`
@@ -213,7 +216,7 @@ loved_removed, report_unavailable, info.
 ## 8. Definition of done (verification checklist)
 
 Every change an agent hands back should report:
-1. `pytest -q` — all pass (currently 431).
+1. `pytest -q` — all pass (currently 470).
 2. `lastfm-scrape audit` on `data/lastfm.db` — all ok (11/11).
 3. If API code changed: OpenAPI diff (`create_app().openapi()` before/after) shows only
    intended changes. **Do this against a temp DB** (see §9, trap 1).
@@ -259,7 +262,7 @@ Every change an agent hands back should report:
 
 | Item | Status | Needs |
 |---|---|---|
-| **Desktop app** (replaces the web frontend) | **Approved (Dec 2026)**, design in §12. Svelte web frontend abandoned and removed. Phase 1 done (core seams + `desktop/model.py`); Phase 2a done (`lastfm-scrape app`: shell, six themes, worker thread, status card); Phase 2b done (tray icon + menu, notifications, single instance, close to tray, safe quit, `--hidden`); Phase 3 done (Collection screen: start form, banners, run card, recent runs, filtered event log; Quit in the ☰ menu; browser closed-for-good flag); Phase 4 done (app icon, `app --install-desktop`/`--uninstall-desktop`, "Start at login" in both menus, browser-profile-in-use guard, README section); Phase 5 done (Overview screen: hero, tiles, timeline, listening clock, top 5s; image cache); Phase 6 done (Insights screen). **The desktop app is complete** (all six phases). | — (new desktop work = new backlog items) |
+| **Desktop app** (replaces the web frontend) | **Approved (Dec 2026)**, design in §12. Svelte web frontend abandoned and removed. Phase 1 done (core seams + `desktop/model.py`); Phase 2a done (`lastfm-scrape app`: shell, six themes, worker thread, status card); Phase 2b done (tray icon + menu, notifications, single instance, close to tray, safe quit, `--hidden`); Phase 3 done (Collection screen: start form, banners, run card, recent runs, filtered event log; Quit in the ☰ menu; browser closed-for-good flag); Phase 4 done (app icon, `app --install-desktop`/`--uninstall-desktop`, "Start at login" in both menus, browser-profile-in-use guard, README section); Phase 5 done (Overview screen: hero, tiles, timeline, listening clock, top 5s; image cache); Phase 6 done (Insights screen). Phase 7 done (Scraping settings dialog: the app's own pacing/cooldown/retry overrides in QSettings, "End cooldown now"). | — (new desktop work = new backlog items) |
 | Y2K_Ends full scrobble history | **Deferred (Dec 2026)**: the user can't keep the PC running for days. Run 3 stays paused at its 40-page budget: 2,000 of 187,299 scrobbles (2026 window), enough for development. Rest ≈ 3,700 pages ≈ 1 day of scraping, several calendar days with CAPTCHA cooldowns. Pacing stays as is. Capped chunks are possible anytime: `lastfm-scrape collect --resume 3 --max-pages 340` (≈ 2 h, resumable; the budget counts the run's pages across resumes and run 3 is at 40, so this is 300 more). Afterwards: review `data/debug/*-unparsed-*.html` for quiet blocks. | User decides when; open question if multi-day runs become regular: auto-resume after the CAPTCHA cooldown (conflicts with the "pause, never loop" rule → user's call) |
 | Logged-out collection test | **Done (Dec 2026).** Logged out, `/user/<u>/library` (unfiltered) serves 50 rows, but **date-filtered library pages (`?from=…&to=…`) redirect to `/login`**. So full runs (year windows) **need the account**; incremental runs (unfiltered, newest first) would work logged out. Run with a separate profile dir (`LASTFM_PROFILE_DIR=data/chrome-profile-guest LASTFM_AUTO_LOGIN=false`). Y2K_Ends job therefore runs logged in. | Small follow-up: when not logged in, a redirect to `/login` currently fails the run as ParseError ("No chartlist found") after a parse retry; it should raise `LoginError` → pause with a clear message. (When logged in, the existing re-login path already handles session loss.) |
 | Fix live-run recovery (trap 1) | Done: cross-process `fcntl.flock` collector lock; staged, message in `.git/COMMIT_MSG_collector_lock` | User runs `git commit -F` |
@@ -385,6 +388,23 @@ unchanged, no live scraping)
    dataviz validator per theme card; Light gets gold `#C08405` and its own ramp (`Theme.series`,
    `heatRamp`, `heatRampText`). Year-view calendar cells are small (≈ 4–5 px) at the default
    window width, as the 1fr column is narrow.
+7. Scraping settings (user decision, Dec 2026). **Done:** ☰ → "Scraping settings…" (also "Settings…"
+   on the cooldown banner) edits min/max delay (1–300 s, max ≥ min), CAPTCHA cooldown (0–24 h, 0 =
+   none), retries after a page error (0–10), retry and 503 backoff (0–600 s × attempt), and under
+   Advanced the challenge timeout (5–300 s) and retries (0–10). Qt-free `desktop/scraping.py` holds the
+   fields, bounds and validation (QML only shows the verdict; invalid → Save off, with the reason); a
+   warning line shows while a delay or the cooldown is shorter than the built-in default. **Storage:**
+   QSettings group `scraping` (keys = `Settings` field names, seconds), only values that differ from
+   `.env`; effective = override, else `.env`/built-in. CLI and `serve` read `.env` only. **Applying:**
+   `BackendWorker` holds `overrides` + `effective` (`ScrapingSettings.overridesChanged` → `setOverrides`,
+   queued); `manager.start/resume(..., overrides=)` → `_settings_for` copies them into the run's
+   Settings (with the budget), which the Collector and, via `manager.run_settings`, the browser get.
+   A running run keeps its settings; the next start/resume uses the new ones. The snapshot is built
+   from `effective`, and `cooldown_state()` reads "until" = CAPTCHA time + cooldown live, so a new
+   length (banner, tray, `can_start`) applies at the next poll (sent at once on save); shortening it
+   ends a cooldown early and sends the usual "Cooldown over" note. "End cooldown now" (only during a
+   cooldown, after a confirmation) → `cooldown.clear_cooldown()` deletes the state file. Reset to
+   defaults clears every override. Nothing ever starts or resumes on its own.
 
 **Risks to watch:** visible Qt Quick on NVIDIA + Wayland **verified Dec 2026** (Qt picks the
 OpenGL RHI on its own, frames render; `QSG_RHI_BACKEND=opengl` stays the fallback). Without the

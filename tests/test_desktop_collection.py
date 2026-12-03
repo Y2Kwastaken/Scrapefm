@@ -345,16 +345,18 @@ def test_start_and_resume_through_the_form(qapp, desktop, monkeypatch, session_f
     for step in ("profile", "scrobbles"):
         find(root, f"step_{step}").setProperty("checked", True)
     steps = ["profile", "scrobbles"]
-    run_id = run("startButton", "2", ("start", ("alice", "full", steps), {"resume_unfinished": False, "max_pages": 2}), 2)
+    run_id = run("startButton", "2", ("start", ("alice", "full", steps),
+                                      {"resume_unfinished": False, "max_pages": 2, "overrides": {}}), 2)
     # Start again, continuing it: 1 more page counts from its 2.
-    assert run("startButton", "1", ("resume", (run_id,), {"max_pages": 3}), 3) == run_id
+    assert run("startButton", "1", ("resume", (run_id,), {"max_pages": 3, "overrides": {}}), 3) == run_id
     # Resume #N: 2 more pages.
     assert prop(root, "resumeButton", "text") == f"Resume #{run_id}"
-    assert run("resumeButton", "2", ("resume", (run_id,), {"max_pages": 5}), 5) == run_id
+    assert run("resumeButton", "2", ("resume", (run_id,), {"max_pages": 5, "overrides": {}}), 5) == run_id
     # Without "Continue unfinished run" and without a budget: a new run that completes.
     find(root, "continueBox").setProperty("checked", False)
     new_id = run("startButton", "", ("start", ("alice", "full", steps), {"resume_unfinished": False,
-                                                                        "max_pages": None}), None, "completed")
+                                                                        "max_pages": None, "overrides": {}}),
+                 None, "completed")
     assert new_id != run_id
     # No steps checked: the default steps (None), which continue the unfinished run of any steps.
     find(root, "continueBox").setProperty("checked", True)
@@ -364,7 +366,8 @@ def test_start_and_resume_through_the_form(qapp, desktop, monkeypatch, session_f
     field.setProperty("text", "")
     click(root, "startButton")
     spin(qapp, lambda: len(spy.calls) == run.n + 1)
-    assert spy.calls[-1] == ("start", ("alice", "full", None), {"resume_unfinished": True, "max_pages": None})
+    assert spy.calls[-1] == ("start", ("alice", "full", None),
+                             {"resume_unfinished": True, "max_pages": None, "overrides": {}})
     spin(qapp, lambda: collection.runId == run_id and collection.runStatus == "completed")
     assert collection.pagesFetched > pages_before
     with session_factory() as s:

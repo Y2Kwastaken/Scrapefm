@@ -40,3 +40,15 @@ def record_captcha(settings: Settings, url: str) -> None:
         path.write_text(json.dumps({"at": time.time(), "url": url}), encoding="utf-8")
     except OSError:
         log.warning("Could not write CAPTCHA state to %s", path, exc_info=True)
+
+
+def clear_cooldown(settings: Settings) -> bool:
+    """Forget the recorded CAPTCHA, which ends its cooldown at once (the desktop app's "End cooldown
+    now", only after the user confirmed). Nothing starts or resumes. True if a record was removed;
+    other OS errors propagate."""
+    try:
+        settings.captcha_state_file.unlink()
+    except FileNotFoundError:
+        return False
+    log.warning("CAPTCHA cooldown ended by hand (%s removed)", settings.captcha_state_file)
+    return True

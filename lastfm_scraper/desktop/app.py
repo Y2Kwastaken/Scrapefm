@@ -57,15 +57,16 @@ def create_application(argv: list[str]) -> QApplication:
 
 def load_window(engine: QQmlApplicationEngine, collection: bridge.Collection, visible: bool = True,
                 autostart: bridge.Autostart | None = None, overview: bridge.Overview | None = None,
-                insights: bridge.Insights | None = None) -> bool:
+                insights: bridge.Insights | None = None, scraping: bridge.ScrapingSettings | None = None) -> bool:
     """Load Main.qml with ``collection`` as the ``LastfmScrape.Collection`` singleton, ``autostart``,
-    ``overview`` and ``insights`` (default: new ones) as ``Autostart``, ``Overview`` and ``Insights``
-    (which follows the Overview's selection; the ``Theme`` singleton reads its choice from QSettings).
-    False if QML failed to load."""
+    ``overview``, ``insights`` and ``scraping`` (default: new ones) as ``Autostart``, ``Overview``,
+    ``Insights`` (which follows the Overview's selection) and ``ScrapingSettings`` (the ``Theme``
+    singleton reads its choice from QSettings). False if QML failed to load."""
     bridge.Collection.instance = collection
     bridge.Autostart.instance = autostart if autostart is not None else bridge.Autostart()
     bridge.Overview.instance = overview if overview is not None else bridge.Overview()
     bridge.Insights.instance = insights if insights is not None else bridge.Insights()
+    bridge.ScrapingSettings.instance = scraping if scraping is not None else bridge.ScrapingSettings()
     bridge.Insights.instance.follow(bridge.Overview.instance)
     engine.setInitialProperties({"visible": visible})
     engine.load(QUrl.fromLocalFile(str(MAIN_QML)))
@@ -160,8 +161,13 @@ class DesktopApp(QObject):
         self.collection = bridge.Collection()
         self.autostart = bridge.Autostart(self)         # shared by the window's menu and the tray's
         self.autostart.failed.connect(self.collection.setLastError)
-        self.worker = BackendWorker(settings, session_factory, fetcher_factory, **worker_options)
+        # Scraping settings: the app's overrides (QSettings) reach the worker before its first poll.
+        self.scraping = bridge.ScrapingSettings(settings, parent=self)
+        self.scraping.failed.connect(self.collection.setLastError)
+        self.worker = BackendWorker(settings, session_factory, fetcher_factory,
+                                    overrides=self.scraping.overrides, **worker_options)
         self.collection.attach(self.worker)
+        self.scraping.attach(self.worker)
         # The Overview's queries run on the backend thread (a child of the worker); its images are
         # downloaded on their own thread, started with the window.
         self.image_cache = images.ImageCache(settings.image_cache_dir, is_image=bridge.qt_is_image)
@@ -203,7 +209,7 @@ class DesktopApp(QObject):
         self.overview.request_image = self.insights.request_image = self.downloader.request
         self.engine = QQmlApplicationEngine()
         if not load_window(self.engine, self.collection, visible=not self.hidden, autostart=self.autostart,
-                           overview=self.overview, insights=self.insights):
+                           overview=self.overview, insights=self.insights, scraping=self.scraping):
             stop_backend(w, self.thread)
             self.downloader.close()
             return False

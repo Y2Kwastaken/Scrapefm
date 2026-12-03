@@ -83,6 +83,11 @@ lastfm-scrape app --install-desktop   # add it to the app list with its icon (--
 * The ☰ menu holds the six themes (Graphite, Midnight, OLED Black, Rosewood, Violet, Light) and
   **Start at login** (off by default; also in the tray menu), which writes
   `~/.config/autostart/lastfm-scrape.desktop` to start the app in the tray.
+* ☰ → **Scraping settings…** sets the app's own delay between pages, CAPTCHA cooldown, retries
+  and backoffs (kept in `~/.config/lastfm-scrape/lastfm-scrape.conf`, not `.env`; the CLI and
+  `serve` keep using `.env`). They apply to the next run started or resumed in the app; a new
+  cooldown length applies at once. During a cooldown it also offers **End cooldown now**, after a
+  confirmation. Nothing resumes on its own.
 * Install/uninstall write or remove `~/.local/share/applications/lastfm-scrape.desktop` and
   its icon (`$XDG_DATA_HOME` / `$XDG_CONFIG_HOME` are honoured). Re-run `--install-desktop` if the
   checkout moves.

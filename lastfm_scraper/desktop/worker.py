@@ -17,11 +17,12 @@ from pathlib import Path
 from PySide6.QtCore import QMetaObject, QObject, Qt, QThread, QTimer, QUrl, Signal, Slot
 from sqlalchemy.orm import Session, sessionmaker
 
+from lastfm_scraper import cooldown
 from lastfm_scraper.collector import BrowserFetcher, CollectionBusyError, CollectionManager, Fetcher
 from lastfm_scraper.collector.collector import continuable_run
 from lastfm_scraper.config import Settings
 from lastfm_scraper.db import CollectionRun
-from lastfm_scraper.desktop import images, insights, model, overview, plays
+from lastfm_scraper.desktop import images, insights, model, overview, plays, scraping
 
 log = logging.getLogger(__name__)
 
@@ -50,11 +51,17 @@ class BackendWorker(QObject):
     def __init__(self, settings: Settings, session_factory: sessionmaker[Session] | None = None,
                  fetcher_factory: Callable[[], Fetcher] | None = None,
                  active_interval_ms: int = 1000, idle_interval_ms: int = 5000,
-                 parent: QObject | None = None) -> None:
+                 parent: QObject | None = None, overrides: dict | None = None) -> None:
         super().__init__(parent)
-        self.settings = settings
+        self.settings = settings            # .env / built-in; the manager's own
+        # The app's scraping settings (see desktop/scraping.py): passed to each run the app starts or
+        # resumes, and the effective settings drive the snapshot (the cooldown applies at once).
+        self.overrides: dict = {}
+        self.effective = settings
+        self._set_overrides(overrides or {})
         self.session_factory = session_factory
-        self.fetcher_factory = fetcher_factory or (lambda: BrowserFetcher(settings))
+        # The browser gets the run's settings (pacing, cooldown and challenge waits live there).
+        self.fetcher_factory = fetcher_factory or (lambda: BrowserFetcher(self.manager.run_settings))
         self._fetcher: Fetcher | None = None    # the active run's, so a force-quit can close the browser
         self.active_interval_ms = active_interval_ms
         self.idle_interval_ms = idle_interval_ms
@@ -174,11 +181,11 @@ class BackendWorker(QObject):
                 prior = continuable_run(s, username, mode, steps)
                 prior = None if prior is None else (prior.id, prior.pages_fetched)
             if prior is not None:
-                self.manager.resume(prior[0], max_pages=prior[1] + more_pages)
+                self.manager.resume(prior[0], max_pages=prior[1] + more_pages, overrides=self.overrides)
                 return
             resume_unfinished = False   # nothing to continue: the budget was counted for a new run
         self.manager.start(username, mode, steps, resume_unfinished=resume_unfinished,
-                           max_pages=more_pages if more_pages > 0 else None)
+                           max_pages=more_pages if more_pages > 0 else None, overrides=self.overrides)
 
     @Slot(int, int)
     def resume(self, run_id: int, more_pages: int) -> None:
@@ -196,12 +203,35 @@ class BackendWorker(QObject):
                 if run is None:
                     raise LookupError(f"no run {run_id}")
                 max_pages = run.pages_fetched + more_pages
-        self.manager.resume(run_id, max_pages=max_pages)
+        self.manager.resume(run_id, max_pages=max_pages, overrides=self.overrides)
 
     @Slot()
     def stop(self) -> None:
         """Stop the active run after the current page."""
         self._act(self.manager.stop)
+
+    @Slot(dict)
+    def setOverrides(self, overrides: dict) -> None:
+        """New scraping settings from the app: for the next run started or resumed (a running run keeps
+        its own); the cooldown shown, and whether Start is allowed, change at once. Never starts anything."""
+        self._set_overrides(overrides)
+        if self.manager is not None:
+            self.poll()
+
+    def _set_overrides(self, overrides: dict) -> None:
+        self.overrides = scraping.sanitize(overrides, self.settings)
+        self.effective = scraping.effective(self.settings, self.overrides)
+
+    @Slot()
+    def endCooldown(self) -> None:
+        """The user confirmed "End cooldown now": forget the recorded CAPTCHA. Never starts anything."""
+        try:
+            cooldown.clear_cooldown(self.settings)
+        except OSError as exc:
+            log.warning("could not end the cooldown: %s", exc)
+            self.actionFinished.emit(f"could not end the cooldown: {exc}")
+        if self.manager is not None:
+            self.poll()
 
     @Slot(str, bool)
     def setEventFilter(self, min_level: str, current_run_only: bool) -> None:
@@ -252,9 +282,9 @@ class BackendWorker(QObject):
             self._timer.start(self.active_interval_ms if active or self._quitting else self.idle_interval_ms)
 
     def _poll(self) -> None:
-        snap = model.snapshot(self.session_factory, self.settings, self.manager)
+        snap = model.snapshot(self.session_factory, self.effective, self.manager)
         if snap.needs_recovery and self.manager is not None and self.manager.recover():
-            snap = model.snapshot(self.session_factory, self.settings, self.manager)
+            snap = model.snapshot(self.session_factory, self.effective, self.manager)
         min_level, current_only = self._event_filter
         key = (min_level or None, snap.run["id"] if current_only and snap.run else None)
         reset = key != self._event_key
