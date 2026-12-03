@@ -249,11 +249,17 @@ def recent_runs(session: Session, limit: int = 20) -> list[dict]:
 
 
 def users(session: Session) -> list[dict]:
-    """Collected profiles with their stored scrobble count (and the site's total for coverage)."""
+    """Collected profiles with their stored scrobble count (and the site's total for coverage), and
+    their first and last stored play (min/max on ``ix_scrobbles_user_played``)."""
     stored = (select(func.count()).select_from(Scrobble).where(Scrobble.user_id == User.id)
               .correlate(User).scalar_subquery())
+    first = (select(func.min(Scrobble.played_at)).where(Scrobble.user_id == User.id)
+             .correlate(User).scalar_subquery())
+    last = (select(func.max(Scrobble.played_at)).where(Scrobble.user_id == User.id)
+            .correlate(User).scalar_subquery())
     rows = session.execute(select(User.username, User.total_scrobbles, User.last_collected_at,
-                                  stored.label("stored_scrobbles")).order_by(User.username_key))
+                                  stored.label("stored_scrobbles"), first.label("first_played_at"),
+                                  last.label("last_played_at")).order_by(User.username_key))
     return [dict(r._mapping) for r in rows]
 
 

@@ -93,7 +93,7 @@ def headline(range_key: str, *, total: int, night: int, morning: int, artists: i
     if total <= 0:
         return {"rule": "empty", "headline": "Nothing played in this range",
                 "sentence": "No scrobbles are stored for these dates."}
-    period = PERIODS[range_key]
+    period = PERIODS.get(range_key, "year")
     when = busiest_text(busiest)
     if night * 100 >= NIGHT_PCT * total:
         return {"rule": "night", "headline": f"A {period} of late nights",
@@ -106,7 +106,8 @@ def headline(range_key: str, *, total: int, night: int, morning: int, artists: i
         return {"rule": "artist", "headline": f"{name} {period}",
                 "sentence": f"{top_name} accounts for {percent(top_plays, total)} % of plays "
                             f"({top_plays:,} of {total:,}); {when}."}
-    return {"rule": "general", "headline": FALLBACK[range_key],
+    year = overview.year_of(range_key)
+    return {"rule": "general", "headline": f"Your {year} in music" if year else FALLBACK[range_key],
             "sentence": f"{plural(total, 'play')} from {plural(artists, 'artist')}; {when}."}
 
 
@@ -278,8 +279,9 @@ def _streams(lp: LocalPlays, bks: list[float], bucket_ts: list[float], top: list
 
 def _calendar(day_counts: Counter, lo_day: int, hi_day: int, tz: tzinfo) -> dict:
     """A month grid (Monday-first rows of 7) for spans up to :data:`MONTH_GRID_DAYS`, else a year view:
-    the range's last 365 days in 53 week columns (cells column by column, Monday first). Cells
-    outside the range have ``inRange`` false."""
+    the range's last 365 days in 53 week columns (cells column by column, Monday first); a range of
+    up to 366 days (a calendar year) is shown whole, in 53 or 54 columns. Cells outside the range
+    have ``inRange`` false."""
     if hi_day < lo_day:
         return {"mode": "month", "cells": [], "edges": calendar_bins([]), "max": 0}
     if hi_day - lo_day + 1 <= MONTH_GRID_DAYS:
@@ -287,10 +289,12 @@ def _calendar(day_counts: Counter, lo_day: int, hi_day: int, tz: tzinfo) -> dict
         grid_start = lo_day - weekday(lo_day)
         grid_end = hi_day + 6 - weekday(hi_day)
     else:
-        mode, first_in = "year", max(lo_day, hi_day - YEAR_DAYS + 1)
-        year_start = hi_day - YEAR_DAYS + 1
+        span = hi_day - lo_day + 1
+        view = span if span <= 366 else YEAR_DAYS
+        mode, first_in = "year", max(lo_day, hi_day - view + 1)
+        year_start = hi_day - view + 1
         grid_start = year_start - weekday(year_start)
-        grid_end = grid_start + 7 * YEAR_WEEKS - 1
+        grid_end = max(grid_start + 7 * YEAR_WEEKS - 1, hi_day + 6 - weekday(hi_day))
     shown = [day_counts.get(d, 0) for d in range(first_in, hi_day + 1)]
     edges = calendar_bins(shown)
     cells = []

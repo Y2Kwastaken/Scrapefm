@@ -8,6 +8,7 @@ Card {
     id: tile
     property string label: ""
     property string value: ""
+    property string detail: ""          // optional small line under the value
 
     ColumnLayout {
         anchors.left: parent.left
@@ -28,6 +29,15 @@ Card {
             font.pixelSize: 21
             font.bold: true
             color: Theme.text
+            elide: Text.ElideRight
+            Layout.fillWidth: true
+        }
+        Label {
+            objectName: "tileDetail"
+            visible: tile.detail !== ""
+            text: tile.detail
+            font.pixelSize: 12
+            color: Theme.dim
             elide: Text.ElideRight
             Layout.fillWidth: true
         }

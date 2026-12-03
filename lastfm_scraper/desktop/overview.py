@@ -13,7 +13,8 @@ back to a monogram when none loads.
 from __future__ import annotations
 
 import os
-from datetime import datetime, timedelta, timezone, tzinfo
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
@@ -25,6 +26,8 @@ from lastfm_scraper.db import Album, Artist, Scrobble, Track, User
 from lastfm_scraper.desktop import images, plays
 
 RANGES = ("all", "12m", "30d", "7d")           # All stored | Last 12 months | Last 30 days | Last 7 days
+# ... and one calendar year: "y2023" (local Jan 1 to the next Jan 1).
+FIRST_YEAR = 2002                               # Last.fm (Audioscrobbler) started scrobbling in 2002
 RANGE_DAYS = {"12m": 365, "30d": 30, "7d": 7}
 BUCKETS = ("day", "week", "month", "year")
 TOP_N = 5
@@ -47,13 +50,30 @@ def local_tz() -> tzinfo:
         return datetime.now().astimezone().tzinfo or timezone.utc
 
 
+def year_of(range_key: str) -> int | None:
+    """The year of a ``y<YYYY>`` range key, else None."""
+    if len(range_key) == 5 and range_key[0] == "y" and range_key[1:].isdigit():
+        year = int(range_key[1:])
+        if FIRST_YEAR <= year <= 9998:
+            return year
+    return None
+
+
+def valid_range(range_key: str) -> bool:
+    return range_key in RANGES or year_of(range_key) is not None
+
+
 def date_range(range_key: str, tz: tzinfo, now: datetime | None = None) -> DateRange:
     """``all``: no bounds. ``7d``/``30d``/``12m``: the last 7/30/365 calendar days in ``tz``, today
-    included (from local midnight N-1 days ago up to the next local midnight)."""
-    if range_key not in RANGES:
-        raise ValueError(f"range must be one of {RANGES}")
+    included (from local midnight N-1 days ago up to the next local midnight). ``y2023``: that
+    calendar year in ``tz``."""
+    if not valid_range(range_key):
+        raise ValueError(f"range must be one of {RANGES} or y<year>")
     if range_key == "all":
         return DateRange(None, None)
+    year = year_of(range_key)
+    if year is not None:
+        return DateRange(_midnight(date(year, 1, 1), tz), _midnight(date(year + 1, 1, 1), tz))
     today = (now or datetime.now(timezone.utc)).astimezone(tz).date()
     start = today - timedelta(days=RANGE_DAYS[range_key] - 1)
     end = today + timedelta(days=1)
@@ -120,8 +140,43 @@ def overview(session: Session, username: str, range_key: str, bucket: str = "", 
         "hero": hero, "artists": artist_rows, "tracks": track_rows,
         "timeline": [], "hours": hours,
         "days": days, "span": (lo, hi),        # for rebucket()
+        "milestones": milestones(session, local) if range_key == "all" else None,
     }
     return rebucket(data, bucket)
+
+
+def milestones(session: Session, local: plays.LocalPlays) -> dict | None:
+    """All-time highlights from the stored plays (local time): the first play, the busiest year and
+    day, the longest run of consecutive days with plays, and the artist played in the most
+    calendar years (ties: more plays, then the lower id). None without plays."""
+    if not len(local):
+        return None
+    day_counts = local.day_counts()
+    year_of_day = {d: plays.day_date(d).year for d in day_counts}
+    years: Counter = Counter()
+    for d, n in day_counts.items():
+        years[year_of_day[d]] += n
+    busiest_year = max(years, key=lambda y: (years[y], -y))
+    busiest_day = max(day_counts, key=lambda d: (day_counts[d], -d))
+    streak = best = 1
+    best_end = prev = None
+    for d in sorted(day_counts):
+        streak = streak + 1 if prev is not None and d == prev + 1 else 1
+        if best_end is None or streak > best:
+            best, best_end = streak, d
+        prev = d
+    artist_years: dict[int, set[int]] = {}
+    artist_plays: Counter = Counter(local.artist)
+    for artist, d in zip(local.artist, local.days):
+        artist_years.setdefault(artist, set()).add(year_of_day[d])
+    loyal = max(artist_years, key=lambda a: (len(artist_years[a]), artist_plays[a], -a))
+    name = session.scalar(select(Artist.name).where(Artist.id == loyal)) or ""
+    tz = local.tz
+    return {"first": datetime.fromtimestamp(local.ts[0], tz), "busiestYear": busiest_year,
+            "busiestYearPlays": years[busiest_year], "busiestDay": plays.midnight(busiest_day, tz),
+            "busiestDayPlays": day_counts[busiest_day], "streakDays": best,
+            "streakEnd": plays.midnight(best_end, tz), "loyalArtist": name,
+            "loyalArtistYears": len(artist_years[loyal]), "years": len(years)}
 
 
 def rebucket(data: dict, bucket: str = "") -> dict:

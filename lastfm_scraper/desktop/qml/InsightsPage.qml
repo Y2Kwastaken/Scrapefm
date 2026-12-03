@@ -156,7 +156,8 @@ Item {
                 ChartCard {
                     objectName: "calendarCard"
                     title: "Calendar"
-                    note: Insights.calendar.mode === "year" ? "last 12 months" : ""
+                    note: Insights.calendar.mode !== "year" ? ""
+                          : Overview.range.charAt(0) === "y" ? Overview.range.slice(1) : "last 12 months"
                     bodyHeight: rhythmRow.stacked ? calendar.implicitHeight
                                                   : Math.max(punch.implicitHeight, calendar.implicitHeight)
                     Layout.fillWidth: rhythmRow.stacked

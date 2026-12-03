@@ -622,7 +622,18 @@ def profile_row(user: dict) -> dict:
     collected = user["last_collected_at"]
     return {"username": user["username"], "stored": user["stored_scrobbles"],
             "total": -1 if user["total_scrobbles"] is None else user["total_scrobbles"],
-            "lastCollected": collected.timestamp() * 1000 if collected else 0.0}
+            "lastCollected": collected.timestamp() * 1000 if collected else 0.0,
+            "years": _years(user.get("first_played_at"), user.get("last_played_at"))}
+
+
+def _years(first: datetime | None, last: datetime | None) -> list[int]:
+    """The calendar years with stored plays, newest first (local years; a play near New Year can make
+    the first or last year one with few or no plays)."""
+    if first is None or last is None:
+        return []
+    lo = first.replace(tzinfo=first.tzinfo or UTC).astimezone()
+    hi = last.replace(tzinfo=last.tzinfo or UTC).astimezone()
+    return list(range(hi.year, lo.year - 1, -1))
 
 
 def overview_result(data: dict, request: tuple, cache: images.ImageCache | None = None) -> dict:
@@ -640,7 +651,16 @@ def overview_result(data: dict, request: tuple, cache: images.ImageCache | None 
         "heroTrack": hero.get("track", ""), "heroTrackPlays": hero.get("trackPlays", 0),
         "artists": _with_images(data["artists"], cache), "tracks": _with_images(data["tracks"], cache),
         "timeline": data["timeline"], "hours": data["hours"],
+        "milestones": _milestones(data.get("milestones")),
     }
+
+
+def _milestones(m: dict | None) -> dict:
+    """``overview.milestones()`` for QML (dates as epoch ms); {} when there are none."""
+    if not m:
+        return {}
+    return dict(m, first=m["first"].timestamp() * 1000, busiestDay=m["busiestDay"].timestamp() * 1000,
+                streakEnd=m["streakEnd"].timestamp() * 1000)
 
 
 

@@ -429,3 +429,25 @@ def test_app_downloads_only_the_images_it_shows(qapp, desktop, collected, monkey
     path = d.image_cache.lookup(big(H["e"]))
     assert d.overview.heroImage == path.as_uri() and path.read_bytes() == png()
     assert all(images.allowed(url) for url in opener.urls())
+
+
+def test_year_ranges_and_all_time_milestones(qapp, overview_window):
+    ov, worker, root = overview_window
+    ov.setProfiles([dict(profiles()[0], years=[2026, 2025])])
+    QMetaObject.invokeMethod(find(root, "page_Overview"), "click")
+    spin(qapp, lambda: ov.ready)
+    row = find(root, "milestonesRow")
+    assert row.property("visible") is True                          # "All stored"
+    assert find(find(root, "milestoneYear"), "tileValue").property("text") == "2026"
+    assert find(find(root, "milestoneLoyal"), "tileDetail").property("text").startswith("played in ")
+    combo = find(root, "overviewRange")
+    assert combo.property("count") == 6                              # four rolling ranges + two years
+    assert [combo.textAt(i) for i in (4, 5)] == ["2026", "2025"]
+    QMetaObject.invokeMethod(combo, "activated", Q_ARG(int, 5))
+    spin(qapp, lambda: worker.requests[-1] == ("alice", "y2025", "") and not ov.loading)
+    assert ov.range == "y2025" and combo.property("currentIndex") == 5
+    assert row.property("visible") is False                          # milestones are all-time only
+    assert find(root, "heroBanner").property("rangeLabel") == "2025"
+    ov.setRange("y1999")                                             # not a year Last.fm could have
+    assert ov.range == "y2025"
+    root.grabWindow()

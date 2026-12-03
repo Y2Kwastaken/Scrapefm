@@ -81,7 +81,8 @@ lastfm-scrape app --install-desktop   # add it to the app list with its icon (--
   shows the current run, recent runs and the event log. It also follows runs started from the CLI.
   Start and Resume wait while a browser has the scraper's profile open (e.g. a manual login).
 * The Overview screen shows a profile's stats for a range (all stored, last 12 months / 30 days /
-  7 days): top artist, totals, scrobbles per day/week/month/year, a 24-hour listening clock (local
+  7 days, or any calendar year with plays): top artist, totals, all-time milestones (all stored:
+  first play, busiest year and day, longest streak, most loyal artist), scrobbles per day/week/month/year, a 24-hour listening clock (local
   time) and the top five artists and tracks. Artist photos and album covers come from the image
   URLs already stored; the ones on screen are downloaded once, one per second, from Last.fm's image
   CDN into `data/images/` (`LASTFM_IMAGE_CACHE_DIR`). Delete that folder to clear the cache.

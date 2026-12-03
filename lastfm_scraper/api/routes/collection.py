@@ -45,6 +45,9 @@ def start(body: StartRequest, manager: ManagerDep):
 def stop(manager: ManagerDep, wait: float = Query(0, ge=0, le=120, description="seconds to wait for it to stop")):
     run_id = manager.stop(wait=wait or None)
     if run_id is None:
+        other = manager.status()["other_pid"]
+        if other is not None:
+            raise HTTPException(409, f"the collection runs in another process (PID {other}); stop it there")
         raise HTTPException(409, "no collection is running")
     return {"run_id": run_id, "running": manager.is_running}
 

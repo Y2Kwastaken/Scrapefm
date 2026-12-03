@@ -11,9 +11,12 @@ RowLayout {
     property string prefix: "overview"      // objectNames: <prefix>Profile, Range, Loading, AsOf
     property bool loading: false
 
-    readonly property var rangeKeys: ["all", "12m", "30d", "7d"]
+    // The rolling ranges, then each calendar year with plays, newest first ("y2023").
+    readonly property var rangeKeys: ["all", "12m", "30d", "7d"].concat(Overview.years.map(y => "y" + y))
     readonly property var rangeNames: ["All stored", "Last 12 months", "Last 30 days", "Last 7 days"]
-    readonly property string rangeName: rangeNames[Math.max(0, rangeKeys.indexOf(Overview.range))]
+                                      .concat(Overview.years.map(y => String(y)))
+    readonly property string rangeName: Overview.range.charAt(0) === "y" ? Overview.range.slice(1)
+                                        : rangeNames[Math.max(0, rangeKeys.indexOf(Overview.range))]
 
     function number(n) {
         return Number(n).toLocaleString(Qt.locale(), "f", 0)

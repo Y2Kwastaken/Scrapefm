@@ -149,6 +149,68 @@ Item {
                 }
             }
 
+            // ---- 2b. all-time milestones ("All stored" only)
+            RowLayout {
+                id: milestonesRow
+                objectName: "milestonesRow"
+                readonly property var m: Overview.milestones
+                visible: Overview.range === "all" && m.busiestYear !== undefined
+                spacing: Theme.cardPadding
+                Layout.fillWidth: true
+                implicitHeight: 84
+
+                function day(ms) {
+                    return new Date(ms).toLocaleDateString(Qt.locale(), "d MMM yyyy")
+                }
+
+                StatTile {
+                    objectName: "milestoneFirst"
+                    label: "Scrobbling since"
+                    value: milestonesRow.visible ? new Date(milestonesRow.m.first).toLocaleDateString(Qt.locale(), "MMM yyyy") : ""
+                    detail: milestonesRow.visible ? milestonesRow.m.years + (milestonesRow.m.years === 1 ? " year" : " years") + " with plays" : ""
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: 1
+                }
+                StatTile {
+                    objectName: "milestoneYear"
+                    label: "Busiest year"
+                    value: milestonesRow.visible ? String(milestonesRow.m.busiestYear) : ""
+                    detail: milestonesRow.visible ? page.number(milestonesRow.m.busiestYearPlays) + " plays" : ""
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: 1
+                }
+                StatTile {
+                    objectName: "milestoneDay"
+                    label: "Busiest day"
+                    value: milestonesRow.visible ? milestonesRow.day(milestonesRow.m.busiestDay) : ""
+                    detail: milestonesRow.visible ? page.number(milestonesRow.m.busiestDayPlays) + " plays" : ""
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: 1
+                }
+                StatTile {
+                    objectName: "milestoneStreak"
+                    label: "Longest streak"
+                    value: milestonesRow.visible ? page.number(milestonesRow.m.streakDays) + (milestonesRow.m.streakDays === 1 ? " day" : " days") : ""
+                    detail: milestonesRow.visible ? "ended " + milestonesRow.day(milestonesRow.m.streakEnd) : ""
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: 1
+                }
+                StatTile {
+                    objectName: "milestoneLoyal"
+                    label: "Most loyal artist"
+                    value: milestonesRow.visible ? milestonesRow.m.loyalArtist : ""
+                    detail: milestonesRow.visible ? "played in " + milestonesRow.m.loyalArtistYears + " of "
+                                                    + milestonesRow.m.years + " years" : ""
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: 1
+                }
+            }
+
             // ---- 3. timeline
             Card {
                 objectName: "timelineCard"

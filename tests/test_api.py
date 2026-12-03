@@ -290,3 +290,30 @@ def test_cooldown_is_reported(client, settings):
 def test_openapi_lists_all_endpoints(client):
     paths = client.get("/openapi.json").json()["paths"]
     assert len(paths) >= 29
+
+
+def test_status_sees_a_collection_in_another_process(client, settings):
+    """``running`` covers every process (a CLI collect while ``serve`` answers); only a run in this
+    process can be stopped here."""
+    import subprocess
+    import sys
+
+    st = get(client, "/api/collection/status")
+    assert (st["running"], st["in_this_process"], st["other_pid"]) == (False, False, None)
+    settings.collector_lock_file.parent.mkdir(parents=True, exist_ok=True)
+    holder = subprocess.Popen(
+        [sys.executable, "-c", "import fcntl, sys; f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX); "
+                               "print('ready', flush=True); sys.stdin.read()", str(settings.collector_lock_file)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "ready"
+        st = get(client, "/api/collection/status")
+        assert (st["running"], st["in_this_process"], st["other_pid"]) == (True, False, holder.pid)
+        r = client.post("/api/collection/stop")
+        assert r.status_code in (401, 403, 409)
+        if r.status_code == 409:
+            assert f"another process (PID {holder.pid})" in r.text
+    finally:
+        holder.stdin.close()
+        holder.wait(5)
+    assert get(client, "/api/collection/status")["running"] is False

@@ -271,7 +271,9 @@ class EventOut(ORM):
 
 
 class CollectionStatus(BaseModel):
-    running: bool
+    running: bool                           # a collection runs, in this process or another one
+    in_this_process: bool = False           # ... in this one (only such a run can be stopped here)
+    other_pid: int | None = None            # ... in another process (e.g. a CLI collect or the app)
     stop_requested: bool
     run: dict | None
     last_event: dict | None

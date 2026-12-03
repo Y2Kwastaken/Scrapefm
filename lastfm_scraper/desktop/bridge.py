@@ -31,7 +31,7 @@ from PySide6.QtQml import QJSEngine, QmlElement, QmlSingleton, QmlUncreatable
 from lastfm_scraper.collector.collector import ALL_STEPS, MODES
 from lastfm_scraper.config import Settings, get_settings, is_valid_username
 from lastfm_scraper.desktop import automation, insights, integration, scraping
-from lastfm_scraper.desktop.overview import BUCKETS, RANGES
+from lastfm_scraper.desktop.overview import BUCKETS, valid_range
 
 log = logging.getLogger(__name__)
 
@@ -712,7 +712,7 @@ class Overview(QObject):
 
     @Slot(str)
     def setRange(self, key: str) -> None:
-        if key in RANGES and key != self._range:
+        if valid_range(key) and key != self._range:
             self._range, self._bucket = key, ""
             self.selectionChanged.emit()
             self._request()
@@ -787,8 +787,10 @@ class Overview(QObject):
                     notify=profilesChanged)    # epoch ms of the profile's last collection; 0 = never
     stored = Property(int, lambda self: int(self._profile_meta().get("stored", 0)), notify=profilesChanged)
     total = Property(int, lambda self: int(self._profile_meta().get("total", -1)), notify=profilesChanged)
+    years = Property("QVariantList", lambda self: list(self._profile_meta().get("years", [])),
+                     notify=profilesChanged)   # the profile's years with plays, newest first (year ranges)
     profile = Property(str, _get_profile, notify=selectionChanged)
-    range = Property(str, _get_range, notify=selectionChanged)     # a RANGES entry
+    range = Property(str, _get_range, notify=selectionChanged)     # a RANGES entry or "y<year>"
     bucket = Property(str, _get_bucket, notify=selectionChanged)   # a BUCKETS entry
     ready = Property(bool, _get_ready, notify=resultChanged)
     loading = Property(bool, _get_loading, notify=resultChanged)
@@ -810,6 +812,7 @@ class Overview(QObject):
     heroTrackPlays = _result(int, "heroTrackPlays", 0, resultChanged)
     timeline = _result("QVariantList", "timeline", [], resultChanged)    # [{t: epoch ms of the bucket start, count}]
     hours = _result("QVariantList", "hours", [], resultChanged)          # 24 counts, local time
+    milestones = _result("QVariantMap", "milestones", {}, resultChanged)  # all-time highlights ("all" range); {} = none
 
 
 # --------------------------------------------------------------------------- Insights

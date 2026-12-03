@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from collections.abc import Callable
 
@@ -142,8 +143,13 @@ class CollectionManager:
                 if ev is not None:
                     last_event = {"at": ev.at, "kind": ev.kind, "level": ev.level, "message": ev.message,
                                   "url": ev.url}
+            other = None if self.is_running else self._process_lock.holder_pid()
+            if other == os.getpid():
+                other = None                # our own lock, held for a moment by a start or recovery
             return {
-                "running": self.is_running,
+                "running": self.is_running or other is not None,   # in any process
+                "in_this_process": self.is_running,
+                "other_pid": other,
                 "stop_requested": self.stop_requested,
                 "run": _run_summary(run) if run is not None else None,
                 "last_event": last_event,

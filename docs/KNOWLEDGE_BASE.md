@@ -245,14 +245,16 @@ Every change an agent hands back should report:
    `running` row is truly dead) and releases it right after; otherwise it logs at info and
    leaves the run alone. `start`/`resume` raise `CollectionBusyError` (API: 409, CLI: exit 1)
    while another process holds it. The kernel drops the lock when a process dies, so a stale
-   file never blocks. Note: `GET /collection/status` → `running` is still per-process (false in
-   `serve` while a CLI `collect` runs); the run row's status is correct.
+   file never blocks. `GET /collection/status` → `running` covers every process (Dec 2026); the
+   added `in_this_process` and `other_pid` say where, and `POST /collection/stop` answers 409
+   naming the other PID (only a run in this process can be stopped here).
 2. **One-off bad page loads** happen (≈ 1 in 50 library pages on a live Y2K_Ends run: the
    page didn't parse, the same URL was fine moments later). Since the fix, an unparseable
    page is saved to `data/debug/*-unparsed-*.html`, logged as `parse_retry`, and loaded once
    more; a second failure fails the run (resumable). Inspect the dumps to learn what Last.fm
    served — it may be an undetected soft block.
-3. Starlette deprecation warning in tests (`httpx` → `httpx2` for TestClient); harmless for now.
+3. Starlette deprecation warning in tests (`httpx` → `httpx2` for TestClient); harmless. Fix:
+   install `httpx2` in `.venv` and swap it into the `dev` extra (needs the user's OK to install).
 4. Name shadowing: parser modules import a helper called `text`; don't name locals `text`.
 
 **Accepted limitations** (documented in README)
@@ -270,7 +272,7 @@ Every change an agent hands back should report:
 | Item | Status | Needs |
 |---|---|---|
 | **Desktop app** (replaces the web frontend) | **Approved (Dec 2026)**, design in §12. Svelte web frontend abandoned and removed. Phase 1 done (core seams + `desktop/model.py`); Phase 2a done (`lastfm-scrape app`: shell, six themes, worker thread, status card); Phase 2b done (tray icon + menu, notifications, single instance, close to tray, safe quit, `--hidden`); Phase 3 done (Collection screen: start form, banners, run card, recent runs, filtered event log; Quit in the ☰ menu; browser closed-for-good flag); Phase 4 done (app icon, `app --install-desktop`/`--uninstall-desktop`, "Start at login" in both menus, browser-profile-in-use guard, README section); Phase 5 done (Overview screen: hero, tiles, timeline, listening clock, top 5s; image cache); Phase 6 done (Insights screen). Phase 7 done (Scraping settings dialog: the app's own pacing/cooldown/retry overrides in QSettings, "End cooldown now"). | — (new desktop work = new backlog items) |
-| Y2K_Ends full scrobble history | **Deferred (Dec 2026)**: the user can't keep the PC running for days. Run 3 stays paused at its 40-page budget: 2,000 of 187,299 scrobbles (2026 window), enough for development. Rest ≈ 3,700 pages ≈ 1 day of scraping, several calendar days with CAPTCHA cooldowns. Pacing stays as is. Capped chunks are possible anytime: `lastfm-scrape collect --resume 3 --max-pages 340` (≈ 2 h, resumable; the budget counts the run's pages across resumes and run 3 is at 40, so this is 300 more). Afterwards: review `data/debug/*-unparsed-*.html` for quiet blocks. | User decides when; open question if multi-day runs become regular: auto-resume after the CAPTCHA cooldown (conflicts with the "pause, never loop" rule → user's call) |
+| Y2K_Ends full scrobble history | **Done (3 Dec 2026)**: run 3 completed (4,259 pages, logged in, 2–5 s pacing, no CAPTCHA). 187,313 of 187,313 stored; `audit` all ok; every year 2019–2026 present, year boundaries continuous, only multi-day gaps ≤ 12 days in 2019–2020. One `unparsed` dump (Dec 1) = the logged-out `/login` redirect, now a login pause. At full size the desktop "All stored" Overview takes ≈ 0.8 s and Insights ≈ 0.2 s on the backend thread (≈ 40 MiB): no optimisation needed. | — |
 | Logged-out collection test | **Done (Dec 2026).** Logged out, `/user/<u>/library` (unfiltered) serves 50 rows, but **date-filtered library pages (`?from=…&to=…`) redirect to `/login`**. So full runs (year windows) **need the account**; incremental runs (unfiltered, newest first) would work logged out. Run with a separate profile dir (`LASTFM_PROFILE_DIR=data/chrome-profile-guest LASTFM_AUTO_LOGIN=false`). Y2K_Ends job therefore runs logged in. | Done (Dec 2026): a redirect to `/login` raises `LoginError` → "login needed" pause (logged out), or logs in again once (logged in). |
 | Fix live-run recovery (trap 1) | Done: cross-process `fcntl.flock` collector lock; staged, message in `.git/COMMIT_MSG_collector_lock` | User runs `git commit -F` |
 | Delete `.venv.old-nosqlite` | Done (Dec 2026) | — |
@@ -329,6 +331,11 @@ album covers · an Insights view (chart gallery). All PM recommendations accepte
   listening clock, ranked bars, sparkline; Insights adds artist streamgraph, weekday×hour punch
   card, calendar heatmap, album wall, discovery bars, longest sessions, on-repeat. Chart colours
   validated per theme (dataviz validator; Light has its own gold and calendar ramp).
+* Ranges: All stored, last 12 months / 30 / 7 days, and each calendar year with plays (`y2023`,
+  local Jan 1 to Jan 1; the years come from the profile's first/last play). A year range gets the
+  recap ("Your 2023 in music" etc.) and a whole-year calendar (366 days in a leap year, 53–54
+  columns). "All stored" adds a milestones row: first play, busiest year and day, longest streak
+  of days with plays, the artist played in the most years (`overview.milestones`).
 * Images: use stored `artists.image_url` / `albums.image_url` (no schema change; all albums and
   ~40 % of artists have one). Download each once, lazily, rate-limited, from Last.fm's image
   server into `data/images/`. Fallback: artist photo → most-played album cover → monogram.
