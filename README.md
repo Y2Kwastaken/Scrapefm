@@ -1,5 +1,12 @@
 # Last.fm profile scraper
 
+## Why
+
+LastFM discontinued their free API via API-keys rather than institute a sensible rate limit and punishing abusing keys. 
+Was very curious how possible a proof of concept scraper is. The answer is very very possible and pretty damn effective.
+
+## Description
+
 Collects a Last.fm user's listening data from the website with a stealth Chrome
 (undetected-chromedriver), stores it in SQLite via SQLAlchemy/Alembic, and serves it
 through a FastAPI REST API. The official Last.fm API is not used.
