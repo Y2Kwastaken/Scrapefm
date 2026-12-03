@@ -114,3 +114,4 @@ def test_fixtures_carry_no_session_secrets():
         tokens = set(re.findall(r'name="csrfmiddlewaretoken"\s+value="([^"]*)"', html))
         assert tokens <= {"FIXTURE_CSRF"}, f"{f.name}: unsanitized CSRF token (run scripts/sanitize_fixtures.py)"
         assert "sessionid" not in html, f.name
+        assert not re.search(r"AIza[0-9A-Za-z_-]{20,}", html), f"{f.name}: Google API key (run scripts/sanitize_fixtures.py)"

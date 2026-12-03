@@ -8,6 +8,8 @@ its avatar, and per-session CSRF tokens. This rewrites them to fixed placeholder
 * the login username from settings (LASTFM_LOGIN_USERNAME) -> ``fixture-viewer``
 * ``csrfmiddlewaretoken`` / ``csrf_token`` values             -> ``FIXTURE_CSRF``
 * the viewer's avatar (``alt="Your avatar"``)                  -> a placeholder URL
+* Last.fm's Google Maps API key (``data-google-maps-api-key``) -> ``FIXTURE_MAPS_KEY`` (a public browser
+  key, but secret scanners flag it as a leaked credential)
 
 Idempotent; files are only rewritten when something changed.
 """
@@ -26,12 +28,14 @@ _CSRF = [
     re.compile(r'(value=")[^"]*("\s+name="csrfmiddlewaretoken")'),
     re.compile(r'(csrf_?token["\']?\s*[:=]\s*["\'])[^"\']*(["\'])', re.I),
 ]
+_MAPS_KEY = re.compile(r'(data-google-maps-api-key=")[^"]*(")')
 _VIEWER_AVATAR = re.compile(r'(<img\s+alt="Your avatar"[^>]*?src=")[^"]*(")')
 
 
 def sanitize(html: str, username: str | None) -> str:
     for rx in _CSRF:
         html = rx.sub(r"\1FIXTURE_CSRF\2", html)
+    html = _MAPS_KEY.sub(r"\1FIXTURE_MAPS_KEY\2", html)
     html = _VIEWER_AVATAR.sub(r"\1https://lastfm.freetls.fastly.net/i/u/avatar42s/placeholder.png\2", html)
     if username:
         # Whole-token matches only: never rewrite inside longer names.
