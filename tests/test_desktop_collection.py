@@ -130,6 +130,16 @@ def test_banners_and_run_card_texts(qapp, window):
                                                 "Resume are disabled here; progress still updates.")
     assert prop(root, "runMeta", "text") == "alice · full · in PID 4242 (CLI)"
     assert prop(root, "progressLabel", "text") == "Step 2/6 scrobbles · 40 pages this run"
+    assert prop(root, "paceLabel", "visible") is False                     # not measured yet
+    collection.applySnapshot(snap(state="collecting", owner="app", runStatus="running", pagesPerMin=12.44,
+                                  etaSeconds=7800.0))
+    qapp.processEvents()
+    assert prop(root, "paceLabel", "visible") is True
+    assert prop(root, "paceLabel", "text") == "12 pages/min · about 2 h 10 min left"
+    collection.applySnapshot(snap(state="collecting", owner="app", runStatus="running", pagesPerMin=4.25,
+                                  etaSeconds=-1.0))
+    qapp.processEvents()
+    assert prop(root, "paceLabel", "text") == "4.3 pages/min"
     collection.applySnapshot(snap(state="cooldown", runStatus="paused", pauseKind="captcha",
                                   pauseReason="captcha: Human CAPTCHA served", canStart=False, cooldownUntil=UNTIL))
     qapp.processEvents()

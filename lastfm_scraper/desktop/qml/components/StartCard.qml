@@ -224,6 +224,7 @@ Card {
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true
+        Overlay.modal: Rectangle { color: Theme.scrim }
         width: 360
 
         readonly property string name: nameField.text.trim()

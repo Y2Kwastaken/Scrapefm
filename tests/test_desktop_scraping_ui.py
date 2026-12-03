@@ -293,6 +293,23 @@ def test_end_cooldown_now_needs_confirmation(qapp, desktop, settings, session_fa
     assert stored_runs(session_factory) == 0 and not d.worker.manager.is_running
 
 
+def test_automation_prefs_round_trip_and_validate(qapp, store, settings):
+    sc = ScrapingSettings(settings, store)
+    assert sc.automation == {"auto_resume": False, "sync_hours": 0}
+    assert sc.automationValues == {"auto_resume": False, "sync_hours": "0"}
+    sent = []
+    sc.automationChanged.connect(sent.append)
+    assert sc.check({**BASE, "sync_hours": "1.5"})["invalid"] == ["sync_hours"]
+    assert not sc.save({**BASE, "sync_hours": "-1"}) and sent == []
+    assert sc.save({**BASE, "auto_resume": True, "sync_hours": "12"})
+    assert sent == [{"auto_resume": True, "sync_hours": 12}] and sc.overrides == {}
+    again = ScrapingSettings(settings, QSettings(store.fileName(), QSettings.Format.IniFormat))
+    assert again.automation == {"auto_resume": True, "sync_hours": 12}
+    sc.reset()
+    assert sc.automation == {"auto_resume": False, "sync_hours": 0} and "[automation]" not in open(
+        store.fileName(), encoding="utf-8").read()
+
+
 # --------------------------------------------------------------------------- the dialog
 
 def test_dialog_validates_saves_and_resets(qapp, desktop):
@@ -304,6 +321,14 @@ def test_dialog_validates_saves_and_resets(qapp, desktop):
     assert not prop(root, "advancedSection") and not prop(root, "scrapingWarning") and not prop(root, "scrapingErrors")
     assert not prop(root, "scrapingRunNote") and not prop(root, "cooldownActiveRow")
     assert prop(root, "hint_delays", "text").startswith("default 15–30 s. ")
+    # Layout: nothing truncated or overlapping, and a visible backdrop behind the dialog.
+    assert not prop(root, "delaysLabel", "truncated")
+    assert prop(root, "delaysLabel", "contentWidth") <= prop(root, "delaysLabel", "width")
+    for key in ("fetch_retry_backoff", "unavailable_backoff"):
+        unit, hint = find(root, "unit_" + key), find(root, "hint_" + key)
+        assert unit.property("contentWidth") <= unit.property("width")
+        assert unit.property("x") + unit.property("width") <= hint.property("x")
+    assert QColor(prop(root, "modalScrim", "color")).alphaF() >= 0.3
     find(root, "field_max_delay").setProperty("text", "10")
     qapp.processEvents()
     assert not prop(root, "scrapingSave", "enabled") and prop(root, "scrapingErrors")

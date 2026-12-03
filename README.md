@@ -94,7 +94,9 @@ lastfm-scrape app --install-desktop   # add it to the app list with its icon (--
   and backoffs (kept in `~/.config/lastfm-scrape/lastfm-scrape.conf`, not `.env`; the CLI and
   `serve` keep using `.env`). They apply to the next run started or resumed in the app; a new
   cooldown length applies at once. During a cooldown it also offers **End cooldown now**, after a
-  confirmation. Nothing resumes on its own.
+  confirmation. Nothing resumes or starts on its own unless you turn on **Automation** there: it can
+  resume a CAPTCHA-paused run when its cooldown ends (at most 3 times in a row), and sync new
+  scrobbles every N hours while the app runs. Both are off by default.
 * Install/uninstall write or remove `~/.local/share/applications/lastfm-scrape.desktop` and
   its icon (`$XDG_DATA_HOME` / `$XDG_CONFIG_HOME` are honoured). Re-run `--install-desktop` if the
   checkout moves.

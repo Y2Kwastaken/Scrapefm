@@ -34,6 +34,7 @@ import subprocess
 import sys
 import threading
 import time
+from urllib.parse import urlsplit
 from dataclasses import dataclass
 from types import TracebackType
 
@@ -340,7 +341,12 @@ class StealthBrowser:
                 if wait_for:
                     self._wait_for(wait_for)
                 html = self.driver.page_source
-                if self.logged_in and not self._logging_in and auth.page_shows_logged_out(html):
+                to_login = not self._logging_in and _is_login_url(self.driver.current_url) and not _is_login_url(url)
+                if to_login and not self.logged_in:
+                    # Logged-out visitors are sent to /login for some pages (date-filtered libraries).
+                    raise auth.LoginError(f"{url} needs a logged-in account (Last.fm redirected to /login). "
+                                          "Set LASTFM_USERNAME/LASTFM_PASSWORD in .env or use the manual login.")
+                if self.logged_in and not self._logging_in and (to_login or auth.page_shows_logged_out(html)):
                     if not _relogin:
                         raise auth.LoginError(f"Still logged out on {url} right after logging in")
                     # Saved cookie was stale or Last.fm dropped the session: log in again, refetch once.
@@ -459,6 +465,12 @@ class StealthBrowser:
             log.info("Saved debug dump to %s.{html,png}", stem)
         except Exception:  # noqa: BLE001
             log.debug("debug dump failed", exc_info=True)
+
+
+def _is_login_url(url: str | None) -> bool:
+    """True for Last.fm's login page (``/login``, any query, any language prefix like ``/de/login``)."""
+    path = urlsplit(url or "").path.rstrip("/")
+    return path == "/login" or bool(re.fullmatch(r"/[a-z]{2}(-[a-z]{2})?/login", path))
 
 
 def _quit_quietly(driver: uc.Chrome) -> None:

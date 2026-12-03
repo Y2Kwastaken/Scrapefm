@@ -47,6 +47,18 @@ Card {
             return ""
         }
     }
+    // "12.4 pages/min · about 2 h 10 min left" (left: until stored reaches the profile's total).
+    function paceText() {
+        var rate = Collection.pagesPerMin
+        var text = rate.toLocaleString(Qt.locale(), "f", rate < 10 ? 1 : 0) + " pages/min"
+        var eta = Collection.etaSeconds
+        if (eta >= 0) {
+            var m = Math.max(1, Math.round(eta / 60))
+            text += " · about " + (m < 60 ? m + " min" : Math.floor(m / 60) + " h "
+                                  + (m % 60 < 10 ? "0" : "") + m % 60 + " min") + " left"
+        }
+        return text
+    }
     function progressText() {
         var n = Collection.stepCount
         var pages = Collection.pagesFetched
@@ -101,6 +113,12 @@ Card {
             objectName: "progressLabel"
             text: card.progressText()
             color: Theme.text
+        }
+        Label {
+            objectName: "paceLabel"
+            visible: Collection.pagesPerMin > 0
+            text: card.paceText()
+            color: Theme.dim
         }
         RowLayout {
             spacing: Theme.unit + 4

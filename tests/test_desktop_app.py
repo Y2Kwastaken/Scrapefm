@@ -11,7 +11,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 import shiboken6  # noqa: E402
-from PySide6.QtCore import QMetaObject, QObject, QSettings, Slot, qInstallMessageHandler  # noqa: E402
+from PySide6.QtCore import Q_ARG, QMetaObject, QObject, QSettings, Qt, Slot, qInstallMessageHandler  # noqa: E402
 from PySide6.QtGui import QColor  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 from PySide6.QtQuick import QQuickItem, QQuickWindow  # noqa: E402
@@ -21,7 +21,8 @@ from lastfm_scraper.collector.lock import CollectorLock  # noqa: E402
 from lastfm_scraper.cooldown import record_captcha  # noqa: E402
 from lastfm_scraper.desktop.app import create_application, load_window  # noqa: E402
 from lastfm_scraper.desktop.bridge import Collection  # noqa: E402
-from lastfm_scraper.desktop.worker import BackendWorker, start_backend, stop_backend  # noqa: E402
+from lastfm_scraper.desktop.worker import (  # noqa: E402
+    BackendWorker, InsightsWorker, OverviewWorker, start_backend, stop_backend)
 from tests.fake_site import FakeSite, make_user  # noqa: E402
 
 THEMES = {"Graphite": "#222226", "Midnight": "#0f1420", "OLED Black": "#000000", "Rosewood": "#1c1716",
@@ -196,10 +197,18 @@ def test_clean_thread_shutdown(qapp, qt_messages, session_factory, settings):
     worker = BackendWorker(settings, session_factory, lambda: CallableFetcher(lambda url: ""))
     collection = Collection()
     collection.attach(worker)
+    overview, insights = OverviewWorker(worker), InsightsWorker(worker)     # children: move with it
     thread = start_backend(worker)
     spin(qapp, lambda: collection.ready)
+    for child in (overview, insights):          # a refresh pending at quit (its timer runs on the thread)
+        QMetaObject.invokeMethod(child._timer, "start", Qt.ConnectionType.BlockingQueuedConnection,
+                                 Q_ARG(int, 60_000))
+        assert child._timer.isActive()
     assert stop_backend(worker, thread)
     assert thread.isFinished() and not worker._timer.isActive()
+    assert not overview._timer.isActive() and not insights._timer.isActive()
+    del overview, insights
+    shiboken6.delete(worker)                    # deleted from the main thread, like at exit
     for _ in range(10):
         qapp.processEvents()
     assert qt_messages == []

@@ -340,8 +340,9 @@ def test_collect_now_and_resume_start_runs_through_the_worker(qapp, desktop, ses
     run_id = d.collection.runId
     assert tray.resume_action.text() == f"Resume run #{run_id}"
     spin(qapp, lambda: tray.tray.messages)                    # sent right after the snapshot
-    assert tray.tray.messages[-1] == (f"Run #{run_id} paused",
-                                      f"Run #{run_id} paused: Human CAPTCHA served; stopping. Resume later.")
+    title, body = tray.tray.messages[-1]                  # with this session's summary
+    assert title == f"Run #{run_id} paused"
+    assert body.startswith(f"Run #{run_id} paused: Human CAPTCHA served; stopping. Resume later. This session: 1 page, ")
     tray.resume_action.trigger()
     spin(qapp, lambda: d.collection.runStatus == "completed" and d.collection.state == "idle")
     assert d.collection.runId == run_id and tray.state().text == "Idle"

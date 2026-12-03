@@ -220,6 +220,9 @@ def test_insights_render_every_theme_and_range_with_fallbacks(qapp, insights_win
     assert find(find(root, "recap_scrobbles"), "statValue").property("text") == "25"
     assert find(find(root, "recap_onePlay"), "statValue").property("text") == str(recap["onePlayArtists"])
     assert find(root, "calendarHeatmap").property("month") is False                  # 2024..2026: year view
+    # The year view spans the page under the weekly rhythm, so its cells are readable.
+    spin(qapp, lambda: find(root, "calendarHeatmap").property("cell") >= 12, timeout=3)
+    assert find(root, "calendarCard").property("y") > find(root, "punchCardCard").property("y")
 
     # Hover texts come from the data.
     wd, hour, count = recap["busiestDay"], recap["busiestHour"], recap["busiestPlays"]
@@ -255,6 +258,7 @@ def test_insights_render_every_theme_and_range_with_fallbacks(qapp, insights_win
     # Last 7 days: a month grid with day numbers; the calendar tooltip and the session note.
     cal = find(root, "calendarHeatmap")
     assert cal.property("month") is True
+    assert find(root, "calendarCard").property("y") == find(root, "punchCardCard").property("y")   # side by side
     week = worker.data("alice", "7d")
     cells = week["calendar"]["cells"]
     busy = max(range(len(cells)), key=lambda j: cells[j]["count"])

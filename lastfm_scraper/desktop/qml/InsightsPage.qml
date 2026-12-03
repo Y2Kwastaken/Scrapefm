@@ -126,16 +126,23 @@ Item {
                 }
             }
 
-            // ---- 3. weekly rhythm (2fr) | calendar (1fr)
-            RowLayout {
-                spacing: page.gap
+            // ---- 3. weekly rhythm (2fr) | month calendar (1fr); a year calendar (53 weeks) gets a row
+            // of its own below the rhythm, or its cells would be a few pixels wide.
+            GridLayout {
+                id: rhythmRow
+                readonly property bool stacked: Insights.calendar.mode === "year"
+                columns: stacked ? 1 : 2
+                columnSpacing: page.gap
+                rowSpacing: page.gap
                 Layout.fillWidth: true
                 ChartCard {
                     objectName: "punchCardCard"
                     title: "Weekly rhythm"
                     note: "local time"
-                    bodyHeight: Math.max(punch.implicitHeight, calendar.implicitHeight)
-                    Layout.preferredWidth: (content.width - page.gap) * 2 / 3
+                    bodyHeight: rhythmRow.stacked ? punch.implicitHeight
+                                                  : Math.max(punch.implicitHeight, calendar.implicitHeight)
+                    Layout.fillWidth: rhythmRow.stacked
+                    Layout.preferredWidth: rhythmRow.stacked ? content.width : (content.width - page.gap) * 2 / 3
                     Layout.fillHeight: true
                     PunchCard {
                         id: punch
@@ -150,8 +157,10 @@ Item {
                     objectName: "calendarCard"
                     title: "Calendar"
                     note: Insights.calendar.mode === "year" ? "last 12 months" : ""
-                    bodyHeight: Math.max(punch.implicitHeight, calendar.implicitHeight)
-                    Layout.preferredWidth: (content.width - page.gap) / 3
+                    bodyHeight: rhythmRow.stacked ? calendar.implicitHeight
+                                                  : Math.max(punch.implicitHeight, calendar.implicitHeight)
+                    Layout.fillWidth: rhythmRow.stacked
+                    Layout.preferredWidth: rhythmRow.stacked ? content.width : (content.width - page.gap) / 3
                     Layout.fillHeight: true
                     CalendarHeatmap {
                         id: calendar

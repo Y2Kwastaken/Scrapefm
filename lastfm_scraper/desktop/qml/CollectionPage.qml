@@ -48,7 +48,9 @@ Item {
             tone: "warn"
             text: "CAPTCHA cooldown " + Theme.countdown(Collection.cooldownUntil - page.now) + " left (until "
                   + page.clock(Collection.cooldownUntil) + "). Start and Resume are disabled until then; "
-                  + "nothing resumes automatically."
+                  + (ScrapingSettings.automationValues.auto_resume && Collection.pauseKind === "captcha"
+                     ? "run #" + Collection.runId + " resumes automatically when it ends."
+                     : "nothing resumes automatically.")
             action: "Settings…"
             onActionClicked: page.settingsRequested()
         }

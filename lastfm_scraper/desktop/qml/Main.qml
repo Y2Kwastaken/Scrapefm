@@ -214,6 +214,7 @@ ApplicationWindow {
         anchors.centerIn: parent
         modal: true
         standardButtons: Dialog.Close
+        Overlay.modal: Rectangle { color: Theme.scrim }
 
         Label {
             text: "Last.fm Scrape " + Qt.application.version

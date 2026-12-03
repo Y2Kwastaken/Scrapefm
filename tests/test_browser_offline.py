@@ -223,3 +223,69 @@ def test_reap_kills_a_chrome_that_ignores_sigterm():
     stubborn.stdout.close()
     stealth._reap(None)                                         # no PID: nothing to do
     stealth._reap(os.getpid() + 10_000_000, timeout=0.1)        # not our child: ignored
+
+
+class _PageDriver:
+    """A driver that "loads" a URL by landing on ``landing(url)`` with ``html``."""
+
+    def __init__(self, landing, html="<html><body>library</body></html>"):
+        self.landing, self.html, self.current_url, self.loads = landing, html, "", []
+
+    def get(self, url):
+        self.loads.append(url)
+        self.current_url = self.landing(url)
+
+    @property
+    def page_source(self):
+        return self.html
+
+
+def _loaded(tmp_path, monkeypatch, driver, logged_in):
+    from lastfm_scraper.browser import stealth
+
+    b = _browser(tmp_path, cooldown=0)
+    b._driver, b.logged_in = driver, logged_in
+    monkeypatch.setattr(b, "_pace", lambda: None)
+    monkeypatch.setattr(b, "_settle_challenge",
+                        lambda: stealth.PageState(url=driver.current_url, title="", challenged=False, blocked=False))
+    return b
+
+
+def test_redirect_to_login_while_logged_out_is_a_login_pause(tmp_path, monkeypatch):
+    from lastfm_scraper.browser import LoginError
+    from lastfm_scraper.collector.fetcher import AccessChallengeError, BrowserFetcher
+
+    url = "https://www.last.fm/user/x/library?from=2026-01-01&to=2026-12-31"
+    driver = _PageDriver(lambda u: "https://www.last.fm/login?next=/user/x/library")
+    b = _loaded(tmp_path, monkeypatch, driver, logged_in=False)
+    with pytest.raises(LoginError, match="needs a logged-in account"):
+        b.get_html(url)
+    assert driver.loads == [url]                    # no reload loop
+
+    fetcher = BrowserFetcher(b.settings)           # the collector sees a "login" pause, not a parse failure
+    fetcher._browser = b
+    monkeypatch.setattr(b, "quit", lambda: None)
+    with pytest.raises(AccessChallengeError) as exc:
+        fetcher.fetch(url)
+    assert exc.value.kind == "login"
+
+
+def test_redirect_to_login_while_logged_in_logs_in_again(tmp_path, monkeypatch):
+    calls = []
+    driver = _PageDriver(lambda u: "https://www.last.fm/login" if not calls else u)
+    b = _loaded(tmp_path, monkeypatch, driver, logged_in=True)
+    monkeypatch.setattr(b, "ensure_logged_in", lambda force=False: calls.append(force) or setattr(b, "logged_in", True))
+    url = "https://www.last.fm/user/x/library?page=2"
+    assert b.get_html(url) == driver.html
+    assert calls == [True] and driver.loads == [url, url]
+
+
+def test_unredirected_pages_and_the_login_page_itself_pass(tmp_path, monkeypatch):
+    from lastfm_scraper.browser.stealth import _is_login_url
+
+    driver = _PageDriver(lambda u: u)
+    b = _loaded(tmp_path, monkeypatch, driver, logged_in=False)
+    assert b.get_html("https://www.last.fm/user/x/library") == driver.html
+    assert b.get_html("https://www.last.fm/login") == driver.html
+    assert _is_login_url("https://www.last.fm/de/login?next=/x") and _is_login_url("https://www.last.fm/login/")
+    assert not _is_login_url("https://www.last.fm/user/login") and not _is_login_url(None)

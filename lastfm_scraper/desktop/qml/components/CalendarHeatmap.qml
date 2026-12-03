@@ -19,7 +19,7 @@ Item {
     readonly property real labelWidth: month ? 0 : 24
     readonly property real headerHeight: 16
     readonly property real cell: columns > 0
-        ? Math.max(2, Math.min(month ? 40 : 14, (width - labelWidth - (columns - 1) * gap) / columns)) : 0
+        ? Math.max(2, Math.min(month ? 40 : 18, (width - labelWidth - (columns - 1) * gap) / columns)) : 0
     readonly property real gridWidth: columns * cell + (columns - 1) * gap
     readonly property real gridLeft: labelWidth + Math.max(0, (width - labelWidth - gridWidth) / 2)
     readonly property var weekdays: ["M", "T", "W", "T", "F", "S", "S"]

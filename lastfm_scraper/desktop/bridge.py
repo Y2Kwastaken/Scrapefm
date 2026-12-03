@@ -30,7 +30,7 @@ from PySide6.QtQml import QJSEngine, QmlElement, QmlSingleton, QmlUncreatable
 
 from lastfm_scraper.collector.collector import ALL_STEPS, MODES
 from lastfm_scraper.config import Settings, get_settings, is_valid_username
-from lastfm_scraper.desktop import insights, integration, scraping
+from lastfm_scraper.desktop import automation, insights, integration, scraping
 from lastfm_scraper.desktop.overview import BUCKETS, RANGES
 
 log = logging.getLogger(__name__)
@@ -340,6 +340,8 @@ class Collection(QObject):
     totalScrobbles = _field(int, "totalScrobbles", -1, snapshotChanged)    # the profile's total; -1 = unknown
     needsRecovery = _field(bool, "needsRecovery", False, snapshotChanged)
     profileInUse = _field(bool, "profileInUse", False, snapshotChanged)   # the browser profile is open elsewhere
+    pagesPerMin = _field(float, "pagesPerMin", 0.0, snapshotChanged)     # this session's pace; 0 = not known yet
+    etaSeconds = _field(float, "etaSeconds", -1.0, snapshotChanged)      # until all scrobbles are stored; -1 = unknown
 
 
 @QmlElement
@@ -405,6 +407,7 @@ class ScrapingSettings(QObject):
 
     changed = Signal()
     overridesChanged = Signal(dict)     # to BackendWorker.setOverrides (queued)
+    automationChanged = Signal(dict)    # to BackendWorker.setAutomation (queued)
     endCooldownRequested = Signal()     # to BackendWorker.endCooldown (queued), after the user confirmed
     failed = Signal(str)                # saving was refused or failed (the app shows it)
 
@@ -415,6 +418,7 @@ class ScrapingSettings(QObject):
         self._store = store if store is not None else QSettings()
         self._fields = scraping.describe(self.base)
         self._overrides = self._load()
+        self._automation = self._load_automation()
 
     @staticmethod
     def create(engine: QJSEngine) -> ScrapingSettings:
@@ -426,12 +430,44 @@ class ScrapingSettings(QObject):
     def attach(self, worker: QObject) -> None:
         """Wire to a BackendWorker (on another thread: queued)."""
         self.overridesChanged.connect(worker.setOverrides)
+        self.automationChanged.connect(worker.setAutomation)
         self.endCooldownRequested.connect(worker.endCooldown)
 
     @property
     def overrides(self) -> dict:
         """The stored overrides, as typed ``Settings`` values."""
         return dict(self._overrides)
+
+    @property
+    def automation(self) -> dict:
+        """Auto-resume and the sync interval (``automation.Prefs.as_dict``)."""
+        return self._automation.as_dict()
+
+    def _load_automation(self) -> automation.Prefs:
+        st = self._store
+        st.beginGroup(automation.GROUP)
+        try:
+            raw = {key: st.value(key) for key in st.childKeys()}
+        finally:
+            st.endGroup()
+        return automation.parse_prefs(raw)
+
+    def _apply_automation(self, prefs: automation.Prefs) -> bool:
+        st = self._store
+        st.remove(automation.GROUP)
+        if prefs != automation.Prefs():
+            for key, value in prefs.as_dict().items():
+                st.setValue(f"{automation.GROUP}/{key}", value)
+        st.sync()
+        if st.status() != QSettings.Status.NoError:
+            log.warning("could not save the automation settings to %s", st.fileName())
+            self.failed.emit(f"could not save the automation settings to {st.fileName()}")
+            return False
+        if prefs != self._automation:
+            self._automation = prefs
+            self.changed.emit()
+            self.automationChanged.emit(prefs.as_dict())
+        return True
 
     def _load(self) -> dict:
         st = self._store
@@ -470,21 +506,31 @@ class ScrapingSettings(QObject):
     def check(self, values: dict) -> dict:
         """``{valid, errors: [messages], invalid: [keys], warning}`` for the dialog's current texts."""
         v = scraping.validate(values)
-        return {"valid": v.valid, "errors": list(v.errors.values()), "invalid": list(v.errors), "warning": v.warning}
+        errors, invalid = list(v.errors.values()), list(v.errors)
+        _, sync_error = automation.check_sync_hours(values.get("sync_hours", 0))
+        if sync_error:
+            errors.append(sync_error)
+            invalid.append("sync_hours")
+        return {"valid": not errors, "errors": errors, "invalid": invalid, "warning": v.warning}
 
     @Slot("QVariantMap", result=bool)
     def save(self, values: dict) -> bool:
         """Store the dialog's values (only those that differ from ``.env``); refused if any is invalid."""
         v = scraping.validate(values)
-        if not v.valid:
-            self.failed.emit("scraping settings not saved: " + "; ".join(v.errors.values()))
+        _, sync_error = automation.check_sync_hours(values.get("sync_hours", 0))
+        if not v.valid or sync_error:
+            errors = [*v.errors.values(), *([sync_error] if sync_error else [])]
+            self.failed.emit("scraping settings not saved: " + "; ".join(errors))
             return False
-        return self._apply(scraping.overrides_for(v.values, self.base))
+        ok = self._apply(scraping.overrides_for(v.values, self.base))
+        prefs = automation.parse_prefs({k: values[k] for k in ("auto_resume", "sync_hours") if k in values})
+        return self._apply_automation(prefs) and ok
 
     @Slot()
     def reset(self) -> None:
-        """Back to the ``.env`` / built-in values: clears every override."""
+        """Back to the ``.env`` / built-in values: clears every override; auto-resume and sync off."""
         self._apply({})
+        self._apply_automation(automation.Prefs())
 
     @Slot()
     def endCooldown(self) -> None:
@@ -496,8 +542,12 @@ class ScrapingSettings(QObject):
     def _get_values(self) -> dict:
         return scraping.shown_values(scraping.effective(self.base, self._overrides))
 
+    def _get_automation(self) -> dict:
+        return {"auto_resume": self._automation.auto_resume, "sync_hours": str(self._automation.sync_hours)}
+
     fields = Property("QVariantMap", lambda self: self._fields, constant=True)   # key -> label, unit, hint, ...
     values = Property("QVariantMap", _get_values, notify=changed)       # key -> effective value as shown text
+    automationValues = Property("QVariantMap", _get_automation, notify=changed)   # auto_resume, sync_hours (text)
     defaults = Property("QVariantMap", lambda self: scraping.shown_values(self.base), constant=True)
     customized = Property(bool, lambda self: bool(self._overrides), notify=changed)
 

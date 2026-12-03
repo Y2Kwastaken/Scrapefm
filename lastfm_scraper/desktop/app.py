@@ -165,7 +165,8 @@ class DesktopApp(QObject):
         self.scraping = bridge.ScrapingSettings(settings, parent=self)
         self.scraping.failed.connect(self.collection.setLastError)
         self.worker = BackendWorker(settings, session_factory, fetcher_factory,
-                                    overrides=self.scraping.overrides, **worker_options)
+                                    overrides=self.scraping.overrides,
+                                    automation_prefs=self.scraping.automation, **worker_options)
         self.collection.attach(self.worker)
         self.scraping.attach(self.worker)
         # The Overview's queries run on the backend thread (a child of the worker); its images are

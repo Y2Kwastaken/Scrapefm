@@ -14,13 +14,18 @@ Dialog {
     parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
+    // Fusion's own modal backdrop is nearly invisible: dim the window behind the dialog.
+    Overlay.modal: Rectangle {
+        objectName: "modalScrim"
+        color: Theme.scrim
+    }
     width: Math.min(740, parent ? parent.width - 2 * Theme.windowMargin : 740)
     height: Math.min(implicitHeight, parent ? parent.height - 2 * Theme.windowMargin : implicitHeight)
 
     property double now: Date.now()       // from the window's ticking clock
-    readonly property int labelWidth: 220   // the columns: label | input(s) | unit | default and help
+    readonly property int labelWidth: 230   // the columns: label | input(s) | unit | default and help
     readonly property int inputsWidth: 150
-    readonly property int unitWidth: 72
+    readonly property int unitWidth: 96
     readonly property var info: ScrapingSettings.fields
     readonly property bool coolingDown: Collection.cooldownUntil > now
     readonly property var verdict: ScrapingSettings.check(texts())
@@ -30,7 +35,8 @@ Dialog {
             "min_delay": minDelay.text, "max_delay": maxDelay.text, "captcha_cooldown": cooldownRow.text,
             "fetch_retries": retriesRow.text, "fetch_retry_backoff": retryBackoffRow.text,
             "unavailable_backoff": unavailableRow.text, "challenge_timeout": challengeTimeoutRow.text,
-            "challenge_retries": challengeRetriesRow.text
+            "challenge_retries": challengeRetriesRow.text,
+            "auto_resume": autoResume.checked, "sync_hours": syncHours.text
         }
     }
 
@@ -44,6 +50,8 @@ Dialog {
         unavailableRow.text = v.unavailable_backoff
         challengeTimeoutRow.text = v.challenge_timeout
         challengeRetriesRow.text = v.challenge_retries
+        autoResume.checked = ScrapingSettings.automationValues.auto_resume
+        syncHours.text = ScrapingSettings.automationValues.sync_hours
     }
 
     onAboutToShow: {
@@ -82,8 +90,9 @@ Dialog {
         Label {
             text: row.info.label
             color: Theme.text
-            elide: Text.ElideRight
-            Layout.preferredWidth: dialog.labelWidth
+            wrapMode: Text.Wrap
+            Layout.minimumWidth: dialog.labelWidth
+            Layout.maximumWidth: dialog.labelWidth
         }
         RowLayout {
             spacing: Theme.unit
@@ -96,8 +105,10 @@ Dialog {
             }
         }
         Label {
+            objectName: "unit_" + row.key
             text: row.info.unit
             color: Theme.dim
+            wrapMode: Text.Wrap
             Layout.minimumWidth: dialog.unitWidth
             Layout.maximumWidth: dialog.unitWidth
         }
@@ -147,9 +158,12 @@ Dialog {
                 Layout.topMargin: Theme.unit
 
                 Label {
+                    objectName: "delaysLabel"
                     text: "Delay between pages: min – max"
                     color: Theme.text
-                    Layout.preferredWidth: dialog.labelWidth
+                    wrapMode: Text.Wrap
+                    Layout.minimumWidth: dialog.labelWidth
+                    Layout.maximumWidth: dialog.labelWidth
                 }
                 RowLayout {
                     spacing: Theme.unit
@@ -255,6 +269,55 @@ Dialog {
                 }
             }
 
+            // ---- automation: both off by default
+            Label {
+                text: "Automation"
+                color: Theme.text
+                font.bold: true
+                Layout.topMargin: Theme.unit
+            }
+            CheckBox {
+                id: autoResume
+                objectName: "autoResumeBox"
+                text: "Resume a CAPTCHA-paused run when its cooldown ends (at most 3 times in a row)"
+                Layout.fillWidth: true
+            }
+            RowLayout {
+                spacing: Theme.unit + 2
+                Layout.fillWidth: true
+                Label {
+                    text: "Sync new scrobbles every"
+                    color: Theme.text
+                    wrapMode: Text.Wrap
+                    Layout.minimumWidth: dialog.labelWidth
+                    Layout.maximumWidth: dialog.labelWidth
+                }
+                RowLayout {
+                    Layout.minimumWidth: dialog.inputsWidth
+                    Layout.maximumWidth: dialog.inputsWidth
+                    NumberField {
+                        id: syncHours
+                        key: "sync_hours"
+                        invalid: dialog.verdict.invalid
+                    }
+                }
+                Label {
+                    text: "h"
+                    color: Theme.dim
+                    Layout.minimumWidth: dialog.unitWidth
+                    Layout.maximumWidth: dialog.unitWidth
+                }
+                Label {
+                    objectName: "hint_sync_hours"
+                    text: "0 = off. While the app runs (also in the tray): an incremental run for the profile "
+                          + "collected longest ago, once its last finished run is this old."
+                    color: Theme.dim
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                }
+            }
+
             Label {
                 objectName: "scrapingWarning"
                 visible: dialog.verdict.warning
@@ -302,6 +365,7 @@ Dialog {
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true
+        Overlay.modal: Rectangle { color: Theme.scrim }
         width: 420
         onAccepted: ScrapingSettings.endCooldown()
 

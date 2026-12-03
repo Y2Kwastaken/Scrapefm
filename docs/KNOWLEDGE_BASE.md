@@ -25,7 +25,10 @@ scraping the website with a headless browser, stores it in **SQLite**, and serve
 1. **Never use the official Last.fm API.** The user explicitly rejected it; prefer improving
    scraping over switching.
 2. **Never solve, bypass or outsource CAPTCHAs.** On a CAPTCHA or access challenge: record the
-   event, keep collection state, **pause** — never retry in a loop.
+   event, keep collection state, **pause** — never retry in a loop. The one exception is the user's
+   own opt-in (Dec 2026): the desktop app's **auto-resume**, which is off by default. It resumes a
+   CAPTCHA-paused run only once its cooldown has run out, at most 3 times in a row, and never after
+   the cooldown is ended by hand (`desktop/automation.py`). Agents never turn it on.
 3. Defaults stay **15–30 s pacing and a 6 h CAPTCHA cooldown**. The user may change them in the
    desktop app's Scraping settings or in `.env`; agents never change the defaults, and never run
    faster than the defaults on their own.
@@ -268,7 +271,7 @@ Every change an agent hands back should report:
 |---|---|---|
 | **Desktop app** (replaces the web frontend) | **Approved (Dec 2026)**, design in §12. Svelte web frontend abandoned and removed. Phase 1 done (core seams + `desktop/model.py`); Phase 2a done (`lastfm-scrape app`: shell, six themes, worker thread, status card); Phase 2b done (tray icon + menu, notifications, single instance, close to tray, safe quit, `--hidden`); Phase 3 done (Collection screen: start form, banners, run card, recent runs, filtered event log; Quit in the ☰ menu; browser closed-for-good flag); Phase 4 done (app icon, `app --install-desktop`/`--uninstall-desktop`, "Start at login" in both menus, browser-profile-in-use guard, README section); Phase 5 done (Overview screen: hero, tiles, timeline, listening clock, top 5s; image cache); Phase 6 done (Insights screen). Phase 7 done (Scraping settings dialog: the app's own pacing/cooldown/retry overrides in QSettings, "End cooldown now"). | — (new desktop work = new backlog items) |
 | Y2K_Ends full scrobble history | **Deferred (Dec 2026)**: the user can't keep the PC running for days. Run 3 stays paused at its 40-page budget: 2,000 of 187,299 scrobbles (2026 window), enough for development. Rest ≈ 3,700 pages ≈ 1 day of scraping, several calendar days with CAPTCHA cooldowns. Pacing stays as is. Capped chunks are possible anytime: `lastfm-scrape collect --resume 3 --max-pages 340` (≈ 2 h, resumable; the budget counts the run's pages across resumes and run 3 is at 40, so this is 300 more). Afterwards: review `data/debug/*-unparsed-*.html` for quiet blocks. | User decides when; open question if multi-day runs become regular: auto-resume after the CAPTCHA cooldown (conflicts with the "pause, never loop" rule → user's call) |
-| Logged-out collection test | **Done (Dec 2026).** Logged out, `/user/<u>/library` (unfiltered) serves 50 rows, but **date-filtered library pages (`?from=…&to=…`) redirect to `/login`**. So full runs (year windows) **need the account**; incremental runs (unfiltered, newest first) would work logged out. Run with a separate profile dir (`LASTFM_PROFILE_DIR=data/chrome-profile-guest LASTFM_AUTO_LOGIN=false`). Y2K_Ends job therefore runs logged in. | Small follow-up: when not logged in, a redirect to `/login` currently fails the run as ParseError ("No chartlist found") after a parse retry; it should raise `LoginError` → pause with a clear message. (When logged in, the existing re-login path already handles session loss.) |
+| Logged-out collection test | **Done (Dec 2026).** Logged out, `/user/<u>/library` (unfiltered) serves 50 rows, but **date-filtered library pages (`?from=…&to=…`) redirect to `/login`**. So full runs (year windows) **need the account**; incremental runs (unfiltered, newest first) would work logged out. Run with a separate profile dir (`LASTFM_PROFILE_DIR=data/chrome-profile-guest LASTFM_AUTO_LOGIN=false`). Y2K_Ends job therefore runs logged in. | Done (Dec 2026): a redirect to `/login` raises `LoginError` → "login needed" pause (logged out), or logs in again once (logged in). |
 | Fix live-run recovery (trap 1) | Done: cross-process `fcntl.flock` collector lock; staged, message in `.git/COMMIT_MSG_collector_lock` | User runs `git commit -F` |
 | Delete `.venv.old-nosqlite` | Done (Dec 2026) | — |
 | Non-editable install support | Out of scope (checkout-based app) | Only if packaging is wanted |
@@ -311,7 +314,13 @@ album covers · an Insights view (chart gallery). All PM recommendations accepte
   paused > idle. Menu: status line, Show, Collect now ▸, Resume #N, Stop after current page,
   Start at login, Quit. Click toggles the window. No tray → closing quits.
 * Notifications: `QSystemTrayIcon.showMessage()`, for runs from any process: CAPTCHA pause,
-  login needed, finished, failed, budget pause, cooldown over. **Never auto-resume.**
+  login needed, finished, failed, budget pause, cooldown over, and a stop. Each halt adds "This
+  session: N pages, +M scrobbles, K retries, duration". **Auto-resume is the user's opt-in** (rule 2),
+  and so is the **scheduled sync**: an incremental run every N hours for the profile collected
+  longest ago, only while the app is idle with no cooldown, never in its first 2 minutes. Both live
+  in the Scraping settings dialog under "Automation" (QSettings group `automation`); the CLI and
+  `serve` do neither. The run card shows pages/min and the time left to the profile's total
+  (measured over the last 10 minutes).
 * Quit while collecting: stop after current page, no confirmation dialog; force-quit after 150 s.
 * Style: Qt Quick Controls **Fusion** + our own palette from `Theme.qml`. Layout: toolbar view
   switcher Collection | Overview | Insights. Collection screen = stacked layout (controls,

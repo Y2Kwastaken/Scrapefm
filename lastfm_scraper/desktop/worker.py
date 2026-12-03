@@ -11,18 +11,19 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from datetime import datetime, tzinfo
+from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 
 from PySide6.QtCore import QMetaObject, QObject, Qt, QThread, QTimer, QUrl, Signal, Slot
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from lastfm_scraper import cooldown
 from lastfm_scraper.collector import BrowserFetcher, CollectionBusyError, CollectionManager, Fetcher
 from lastfm_scraper.collector.collector import continuable_run
 from lastfm_scraper.config import Settings
-from lastfm_scraper.db import CollectionRun
-from lastfm_scraper.desktop import images, insights, model, overview, plays, scraping
+from lastfm_scraper.db import CollectionEvent, CollectionRun
+from lastfm_scraper.desktop import automation, images, insights, model, overview, plays, scraping
 
 log = logging.getLogger(__name__)
 
@@ -51,7 +52,8 @@ class BackendWorker(QObject):
     def __init__(self, settings: Settings, session_factory: sessionmaker[Session] | None = None,
                  fetcher_factory: Callable[[], Fetcher] | None = None,
                  active_interval_ms: int = 1000, idle_interval_ms: int = 5000,
-                 parent: QObject | None = None, overrides: dict | None = None) -> None:
+                 parent: QObject | None = None, overrides: dict | None = None,
+                 automation_prefs: dict | None = None) -> None:
         super().__init__(parent)
         self.settings = settings            # .env / built-in; the manager's own
         # The app's scraping settings (see desktop/scraping.py): passed to each run the app starts or
@@ -81,6 +83,14 @@ class BackendWorker(QObject):
         self._quit_sent = False
         # A selection's plays with their local times, shared by the Overview and Insights workers.
         self.plays = plays.PlaysCache()
+        # Auto-resume and scheduled sync (desktop/automation.py), both off unless the user turns them on.
+        self.prefs = automation.parse_prefs(automation_prefs)
+        self.meter = automation.RunMeter()
+        self._auto_resumes: dict[int, int] = {}     # run id -> auto-resumes since the user last started one
+        self._skip_auto_resume = False              # the cooldown was ended by hand: don't resume
+        self._sync_attempts: dict[str, datetime] = {}
+        self._user_rows: list[dict] = []            # model.users()
+        self._born = time.monotonic()
 
     # ------------------------------------------------------------------ lifecycle (worker thread)
 
@@ -105,8 +115,11 @@ class BackendWorker(QObject):
     @Slot()
     def shutdown(self) -> None:
         """Stop polling and close the database; call on the worker thread before quitting it."""
-        if self._timer is not None:
-            self._timer.stop()
+        # Every timer on this thread, the Overview/Insights refresh timers included: one left running
+        # would be killed from the main thread when its object is deleted ("Timers cannot be stopped
+        # from another thread").
+        for timer in self.findChildren(QTimer):
+            timer.stop()
         if self.manager is not None and self.manager.is_running and not self.manager.stop_requested:
             self.manager.stop()     # quit without beginQuit (e.g. the session ends): at least ask it to stop
         if self._engine is not None:
@@ -172,6 +185,7 @@ class BackendWorker(QObject):
         continued run's ``pages_fetched`` (the manager's budget counts a run's pages across resumes)."""
         if self._refuse_while_quitting():
             return
+        self._auto_resumes.clear()      # the user is in charge again
         self._act(lambda: self._start(username, mode, more_pages, list(steps) or None, resume_unfinished))
 
     def _start(self, username: str, mode: str, more_pages: int, steps: list[str] | None,
@@ -193,6 +207,7 @@ class BackendWorker(QObject):
         the run's ``pages_fetched + more_pages``); <= 0: no budget."""
         if self._refuse_while_quitting():
             return
+        self._auto_resumes.clear()
         self._act(lambda: self._resume(run_id, more_pages))
 
     def _resume(self, run_id: int, more_pages: int) -> None:
@@ -218,13 +233,21 @@ class BackendWorker(QObject):
         if self.manager is not None:
             self.poll()
 
+    @Slot(dict)
+    def setAutomation(self, prefs: dict) -> None:
+        """Auto-resume and the sync interval, from the app (see desktop/automation.py)."""
+        self.prefs = automation.parse_prefs(prefs)
+        self._sync_attempts.clear()
+
     def _set_overrides(self, overrides: dict) -> None:
         self.overrides = scraping.sanitize(overrides, self.settings)
         self.effective = scraping.effective(self.settings, self.overrides)
 
     @Slot()
     def endCooldown(self) -> None:
-        """The user confirmed "End cooldown now": forget the recorded CAPTCHA. Never starts anything."""
+        """The user confirmed "End cooldown now": forget the recorded CAPTCHA. Never starts anything
+        (not even with auto-resume on)."""
+        self._skip_auto_resume = True
         try:
             cooldown.clear_cooldown(self.settings)
         except OSError as exc:
@@ -298,19 +321,25 @@ class BackendWorker(QObject):
             if runs != self._runs:
                 profiles = model.users(s)
                 self._totals = {u["username"]: u["total_scrobbles"] for u in profiles}
+                self._user_rows = profiles
                 users = [u["username"] for u in profiles]
                 profile_rows = [profile_row(u) for u in profiles]
             else:
                 users, profile_rows = self._users, self._profiles
-        notes = model.transitions(self._prev, snap)
-        self._prev = snap
+        prev, self._prev = self._prev, snap
+        total = self._totals.get(snap.run["username"]) if snap.run else None
+        pace, summary = self.meter.update(snap, time.monotonic(), total)
+        notes = automation.with_summary(model.transitions(prev, snap), summary,
+                                        self._retries(summary) if summary else 0)
+        if self._quitting:              # the app is closing: no "stopped" note for the run it stops
+            notes = [n for n in notes if n.kind != "stopped"]
+        notes = self._automate(prev, snap, notes)
         if events:
             self._last_event_id = events[-1]["id"]
         elif reset:
             self._last_event_id = 0
         self._event_key = key
-        total = self._totals.get(snap.run["username"]) if snap.run else None
-        self.snapshotReady.emit(snapshot_dict(snap, total))
+        self.snapshotReady.emit(snapshot_dict(snap, total, pace))
         if reset:
             self.eventsReset.emit([event_row(e) for e in events])
         elif events:
@@ -326,6 +355,52 @@ class BackendWorker(QObject):
             self.profilesReady.emit(profile_rows)
         if notes:
             self.notificationsReady.emit([{"kind": n.kind, "title": n.title, "body": n.body} for n in notes])
+
+    def _retries(self, summary: automation.SessionSummary) -> int:
+        with self.session_factory() as s:
+            return s.scalar(select(func.count()).select_from(CollectionEvent).where(
+                CollectionEvent.run_id == summary.run_id, CollectionEvent.kind.in_(automation.RETRY_KINDS),
+                CollectionEvent.at >= summary.started_at)) or 0
+
+    def _automate(self, prev: model.Snapshot | None, snap: model.Snapshot,
+                  notes: list[model.Notification]) -> list[model.Notification]:
+        """Auto-resume after a CAPTCHA cooldown and the scheduled sync, when the user turned them on."""
+        if self._quitting or self.manager is None:
+            return notes
+        cooldown_ended = prev is not None and prev.cooldown is not None and snap.cooldown is None
+        skip, self._skip_auto_resume = self._skip_auto_resume, self._skip_auto_resume and not cooldown_ended
+        run_id = automation.auto_resume_run(prev, snap, self.prefs)
+        if run_id is not None and not skip:
+            done = self._auto_resumes.get(run_id, 0)
+            if done >= automation.MAX_AUTO_RESUMES:
+                return notes + [model.Notification(
+                    "auto_resume_limit", f"Run #{run_id} not resumed",
+                    f"Run #{run_id} hit {done} CAPTCHAs in a row; resume it yourself when you're ready.")]
+            try:
+                self.manager.resume(run_id, overrides=self.overrides)
+            except Exception as exc:  # noqa: BLE001 - e.g. something else started collecting meanwhile
+                log.warning("auto-resume of run %s failed: %s", run_id, exc)
+                return notes
+            self._auto_resumes[run_id] = done + 1
+            log.info("auto-resumed run %s after its cooldown (%d of %d)", run_id, done + 1,
+                     automation.MAX_AUTO_RESUMES)
+            return [n for n in notes if n.kind != "cooldown_over"] + [model.Notification(
+                "auto_resumed", f"Run #{run_id} resumed",
+                f"Cooldown over: run #{run_id} resumed automatically ({done + 1} of "
+                f"{automation.MAX_AUTO_RESUMES}).")]
+        if time.monotonic() - self._born < automation.SYNC_GRACE_S:
+            return notes
+        now = datetime.now(UTC)
+        user = automation.sync_due(snap, self.prefs, self._user_rows, now, self._sync_attempts)
+        if user is not None:
+            self._sync_attempts[user] = now
+            try:
+                self.manager.start(user, "incremental", None, resume_unfinished=True, overrides=self.overrides)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("scheduled sync for %s failed to start: %s", user, exc)
+            else:
+                log.info("scheduled sync: started an incremental run for %s", user)
+        return notes
 
 
 class OverviewWorker(QObject):
@@ -516,9 +591,10 @@ def stop_backend(worker: BackendWorker, thread: QThread, timeout_ms: int = 10_00
 
 # --------------------------------------------------------------------------- plain-data conversion
 
-def snapshot_dict(snap: model.Snapshot, total_scrobbles: int | None = None) -> dict:
+def snapshot_dict(snap: model.Snapshot, total_scrobbles: int | None = None,
+                  pace: automation.Pace | None = None) -> dict:
     """The snapshot as QML-friendly scalars: 0 / "" / -1 stand for "none". ``total_scrobbles``: the
-    shown run's profile total on Last.fm (``model.users``), if known."""
+    shown run's profile total on Last.fm (``model.users``), if known; ``pace``: the RunMeter's."""
     run = snap.run or {}
     steps = run.get("steps") or []
     until = snap.cooldown["until"].timestamp() * 1000 if snap.cooldown else 0.0
@@ -536,6 +612,8 @@ def snapshot_dict(snap: model.Snapshot, total_scrobbles: int | None = None) -> d
         "storedScrobbles": -1 if snap.stored_scrobbles is None else snap.stored_scrobbles,
         "totalScrobbles": -1 if total_scrobbles is None else total_scrobbles,
         "needsRecovery": snap.needs_recovery, "profileInUse": snap.profile_in_use,
+        "pagesPerMin": pace.pages_per_min or 0.0 if pace else 0.0,
+        "etaSeconds": -1.0 if pace is None or pace.eta_s is None else pace.eta_s,
     }
 
 

@@ -54,6 +54,7 @@ QtObject {
     readonly property color warnTint: light ? "#FDF3D8" : "#4A3F1F"
     readonly property color err: light ? "#C01C28" : "#FF7B63"
     readonly property color errTint: light ? "#FBE7E8" : "#4A2424"
+    readonly property color scrim: Qt.rgba(0, 0, 0, light ? 0.32 : 0.55)     // behind modal dialogs
     readonly property color accentTint: Qt.rgba(accent.r, accent.g, accent.b, light ? 0.12 : 0.22)
 
     // Chart colours (Insights). Validated with the dataviz palette validator against every theme's
