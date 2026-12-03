@@ -181,3 +181,45 @@ def _capture(func, errors):
         func()
     except Exception as exc:  # noqa: BLE001 - the test inspects it
         errors.append(exc)
+
+
+def test_quit_reaps_chrome_so_it_is_not_left_a_zombie():
+    """undetected-chromedriver's quit() only sends SIGTERM to Chrome (our child); _quit_quietly must
+    also collect it, or a stopped run leaves a zombie that keeps the profile "in use"."""
+    import os
+    import subprocess
+
+    from lastfm_scraper.browser import stealth
+
+    chrome = subprocess.Popen(["sleep", "60"])
+
+    class FakeDriver:
+        browser_pid = chrome.pid
+
+        def quit(self):
+            os.kill(chrome.pid, 15)         # what uc's quit() does: SIGTERM, no wait
+
+    stealth._quit_quietly(FakeDriver())
+    assert not os.path.exists(f"/proc/{chrome.pid}")            # exited and reaped
+    chrome.returncode = -15                                     # reaped outside Popen; keep it quiet
+
+
+def test_reap_kills_a_chrome_that_ignores_sigterm():
+    import os
+    import subprocess
+
+    from lastfm_scraper.browser import stealth
+
+    import sys
+
+    stubborn = subprocess.Popen([sys.executable, "-c", "import signal, time; "
+                                 "signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ready', flush=True); "
+                                 "time.sleep(60)"], stdout=subprocess.PIPE, text=True)
+    assert stubborn.stdout.readline().strip() == "ready"       # SIGTERM is ignored from here on
+    os.kill(stubborn.pid, 15)
+    stealth._reap(stubborn.pid, timeout=0.3)
+    assert not os.path.exists(f"/proc/{stubborn.pid}")
+    stubborn.returncode = -9
+    stubborn.stdout.close()
+    stealth._reap(None)                                         # no PID: nothing to do
+    stealth._reap(os.getpid() + 10_000_000, timeout=0.1)        # not our child: ignored

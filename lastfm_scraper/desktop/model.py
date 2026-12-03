@@ -140,7 +140,19 @@ def profile_lock_pid(profile_dir: Path) -> int | None:
         pass                        # alive, another user's process
     except OSError:
         return None
+    if _is_zombie(int(pid)):
+        return None                 # exited, not yet reaped by its parent: it holds nothing
     return int(pid)
+
+
+def _is_zombie(pid: int) -> bool:
+    """True if ``pid`` has exited and only waits to be reaped (state Z in /proc). A signal-0
+    probe still succeeds for such a process, so a closed Chrome would look alive."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as f:
+            return f.read().rpartition(")")[2].split()[0] == "Z"
+    except (OSError, IndexError):
+        return False
 
 
 def pause_kind(run: dict | None) -> str | None:

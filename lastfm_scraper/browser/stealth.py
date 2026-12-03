@@ -24,10 +24,12 @@ browsers refuse to start until ``captcha_cooldown`` has passed.
 from __future__ import annotations
 
 import logging
+import os
 import platform as _platform
 import random
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -464,3 +466,25 @@ def _quit_quietly(driver: uc.Chrome) -> None:
         driver.quit()
     except Exception:  # noqa: BLE001 - best effort shutdown
         log.debug("driver.quit() failed", exc_info=True)
+    _reap(getattr(driver, "browser_pid", None))
+
+
+def _reap(pid: int | None, timeout: float = 5.0) -> None:
+    """Wait for Chrome to exit after ``quit()`` and collect it. undetected-chromedriver starts Chrome as
+    our child and only sends it SIGTERM, so without this it stays a zombie until this process exits
+    (and the desktop app would count the scraper's profile as in use). SIGKILL after ``timeout``."""
+    if not pid:
+        return
+    deadline = time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            if os.waitpid(pid, os.WNOHANG)[0] == pid:
+                return
+            time.sleep(0.05)
+        log.warning("Chrome (PID %s) didn't exit %.0f s after quit; killing it", pid, timeout)
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+    except (ChildProcessError, ProcessLookupError):
+        pass                        # not our child, or already collected
+    except OSError:
+        log.debug("reaping Chrome (PID %s) failed", pid, exc_info=True)

@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -291,6 +292,11 @@ def dead_pid() -> int:
     return proc.pid
 
 
+def _state_is_zombie(pid: int) -> bool:
+    with open(f"/proc/{pid}/stat") as f:
+        return f.read().rpartition(")")[2].split()[0] == "Z"
+
+
 def test_profile_lock_pid(tmp_path, monkeypatch):
     profile = tmp_path / "profile"
     assert profile_lock_pid(profile) is None                         # no profile yet
@@ -309,6 +315,16 @@ def test_profile_lock_pid(tmp_path, monkeypatch):
     (profile / "SingletonLock").unlink()
     (profile / "SingletonLock").write_text("not a link")
     assert profile_lock_pid(profile) is None
+    zombie = subprocess.Popen(["sleep", "60"])
+    try:
+        zombie.terminate()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not _state_is_zombie(zombie.pid):
+            time.sleep(0.02)
+        lock(profile, f"{host}-{zombie.pid}")
+        assert profile_lock_pid(profile) is None                     # closed Chrome, not yet reaped
+    finally:
+        zombie.wait()
     monkeypatch.setattr(socket, "gethostname", lambda: "my-host-1")   # dashes in the host name
     lock(profile, f"my-host-1-{os.getpid()}")
     assert profile_lock_pid(profile) == os.getpid()
