@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
+from collections.abc import Collection
 from datetime import date, datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
 
@@ -90,8 +91,11 @@ def default_bucket(span: timedelta) -> str:
 
 
 def overview(session: Session, username: str, range_key: str, bucket: str = "", *, tz: tzinfo,
-             now: datetime | None = None, plays_cache: plays.PlaysCache | None = None) -> dict | None:
+             now: datetime | None = None, plays_cache: plays.PlaysCache | None = None,
+             hidden: Collection[str] = ()) -> dict | None:
     """Everything the Overview screen shows for one profile and range, or None for an unknown profile.
+    Artists named in ``hidden`` (the user's "hidden from stats" list) are left out of everything but
+    the stored count.
 
     ``bucket`` "" picks :func:`default_bucket` for the range's span; :func:`rebucket` switches it
     later without a query (the plays are counted per local day once, then rolled up). Image
@@ -103,11 +107,12 @@ def overview(session: Session, username: str, range_key: str, bucket: str = "", 
     if user is None:
         return None
     rng = date_range(range_key, tz, now)
-    summary = services.summary(session, user, rng)
+    hidden_ids = plays.hidden_ids(session, hidden)
+    summary = services.summary(session, user, rng, hidden_ids)
     stored = session.scalar(select(func.count()).select_from(Scrobble).where(Scrobble.user_id == user.id)) or 0
 
-    artists = _top(session, services.artists_query(user, rng), TOP_N)
-    tracks = _top(session, services.tracks_query(user, rng), TOP_N)
+    artists = _top(session, services.artists_query(user, rng, hidden=hidden_ids), TOP_N)
+    tracks = _top(session, services.tracks_query(user, rng, hidden=hidden_ids), TOP_N)
     top_plays = artists[0]["scrobbles"] if artists else 0
     artist_rows = [{"rank": i, "name": a["name"], "plays": a["scrobbles"],
                     "fraction": a["scrobbles"] / top_plays if top_plays else 0.0,
@@ -127,7 +132,7 @@ def overview(session: Session, username: str, range_key: str, bucket: str = "", 
                 "candidates": artist_rows[0]["candidates"]}
 
     lo, hi = _span(rng, summary, tz)
-    local = plays.plays_for(session, user, rng, tz, stored, plays_cache)
+    local = plays.plays_for(session, user, rng, tz, stored, plays_cache, hidden_ids)
     days = local.local_days()           # same buckets as services.timeline(..., "day", tz)
     hours = local.hours()               # same as services.hours(..., tz)
 

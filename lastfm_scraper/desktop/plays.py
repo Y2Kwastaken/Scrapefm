@@ -18,7 +18,8 @@ from sqlalchemy import Integer, cast, func, select
 from sqlalchemy.orm import Session
 
 from lastfm_scraper.daterange import DateRange
-from lastfm_scraper.db import Scrobble, Track, User
+from lastfm_scraper.db import Artist, Scrobble, Track, User
+from lastfm_scraper.ingest import name_key
 
 DAY_S = 86_400
 EPOCH_ORDINAL = date(1970, 1, 1).toordinal()
@@ -102,11 +103,23 @@ class LocalPlays:
         return [(midnight(d, self.tz), n) for d, n in sorted(self.day_counts().items())]
 
 
-def load(session: Session, user: User, rng: DateRange, tz: tzinfo) -> LocalPlays:
+def hidden_ids(session: Session, names) -> frozenset[int]:
+    """The ids of the stored artists named in ``names`` (the user's "hidden from stats" list),
+    matched like Last.fm matches names (:func:`name_key`: case and spacing ignored)."""
+    keys = {name_key(n) for n in names if n and n.strip()}
+    if not keys:
+        return frozenset()
+    return frozenset(session.scalars(select(Artist.id).where(Artist.name_key.in_(keys))))
+
+
+def load(session: Session, user: User, rng: DateRange, tz: tzinfo, hidden: frozenset[int] = frozenset()) -> LocalPlays:
+    """The range's plays in local time; ``hidden`` artist ids are left out."""
     stmt = (select(epoch_seconds(Scrobble.played_at), Track.artist_id, Scrobble.track_id, Scrobble.album_id)
             .join(Track, Scrobble.track_id == Track.id)
             .where(Scrobble.user_id == user.id)
             .order_by(Scrobble.played_at, Scrobble.id))
+    if hidden:
+        stmt = stmt.where(Track.artist_id.not_in(hidden))
     stmt = rng.apply(stmt, Scrobble.played_at)
     out = LocalPlays(tz)
     to_local = LocalTime(tz)
@@ -125,7 +138,8 @@ def _tz_key(tz: tzinfo) -> str:
 
 
 class PlaysCache:
-    """The last ``size`` loads, keyed by profile, range bounds, stored count and timezone. Used from
+    """The last ``size`` loads, keyed by profile, range bounds, stored count, timezone and hidden
+    artists. Used from
     one thread (the app's backend thread)."""
 
     def __init__(self, size: int = 2) -> None:
@@ -133,12 +147,13 @@ class PlaysCache:
         self.loads = 0                  # database reads (tests)
         self._items: OrderedDict[tuple, LocalPlays] = OrderedDict()
 
-    def get(self, session: Session, user: User, rng: DateRange, tz: tzinfo, stored: int) -> LocalPlays:
-        key = (user.id, rng.start, rng.end, stored, _tz_key(tz))
+    def get(self, session: Session, user: User, rng: DateRange, tz: tzinfo, stored: int,
+            hidden: frozenset[int] = frozenset()) -> LocalPlays:
+        key = (user.id, rng.start, rng.end, stored, _tz_key(tz), hidden)
         if key in self._items:
             self._items.move_to_end(key)
             return self._items[key]
-        plays = load(session, user, rng, tz)
+        plays = load(session, user, rng, tz, hidden)
         self.loads += 1
         self._items[key] = plays
         while len(self._items) > self.size:
@@ -150,6 +165,8 @@ class PlaysCache:
 
 
 def plays_for(session: Session, user: User, rng: DateRange, tz: tzinfo, stored: int,
-              cache: PlaysCache | None = None) -> LocalPlays:
-    return cache.get(session, user, rng, tz, stored) if cache is not None else load(session, user, rng, tz)
+              cache: PlaysCache | None = None, hidden: frozenset[int] = frozenset()) -> LocalPlays:
+    if cache is not None:
+        return cache.get(session, user, rng, tz, stored, hidden)
+    return load(session, user, rng, tz, hidden)
 

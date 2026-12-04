@@ -91,6 +91,8 @@ lastfm-scrape app --install-desktop   # add it to the app list with its icon (--
   album depth, plus, for all stored plays, how fast your top artists hooked you and your habits by
   year. Click a point on the Overview timeline to open that year; the period that hasn't ended is
   dashed.
+* ☰ → Hidden artists… leaves junk or non-music artists (a broken scrobbler's "None", podcasts)
+  out of the Overview and Insights. Your stored plays and the API don't change.
 * It lives in the tray: closing the window keeps the app and any collection running. On GNOME
   the tray needs the AppIndicator extension; without a tray, closing the window quits.
 * The ☰ menu holds the six themes (Graphite, Midnight, OLED Black, Rosewood, Violet, Light) and

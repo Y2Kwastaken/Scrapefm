@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import statistics
 from collections import Counter
+from collections.abc import Collection
 from datetime import datetime, timedelta, tzinfo
 
 from sqlalchemy import func, select
@@ -159,14 +160,15 @@ def sessions_of(ts, gap: int = SESSION_GAP_S) -> list[tuple[int, int]]:
 # --------------------------------------------------------------------------- the screen's data
 
 def insights(session: Session, username: str, range_key: str, *, tz: tzinfo, now: datetime | None = None,
-             plays_cache: plays.PlaysCache | None = None) -> dict | None:
-    """Everything the Insights screen shows for one profile and range, or None for an unknown profile."""
+             plays_cache: plays.PlaysCache | None = None, hidden: Collection[str] = ()) -> dict | None:
+    """Everything the Insights screen shows for one profile and range, or None for an unknown profile.
+    Artists named in ``hidden`` are left out (see :func:`overview.overview`)."""
     user = session.scalar(select(User).where(User.username_key == username.lower()))
     if user is None:
         return None
     rng = overview.date_range(range_key, tz, now)
     stored = session.scalar(select(func.count()).select_from(Scrobble).where(Scrobble.user_id == user.id)) or 0
-    lp = plays.plays_for(session, user, rng, tz, stored, plays_cache)
+    lp = plays.plays_for(session, user, rng, tz, stored, plays_cache, plays.hidden_ids(session, hidden))
     n = len(lp)
 
     if rng.start is not None:

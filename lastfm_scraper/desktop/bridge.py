@@ -7,6 +7,7 @@ that the worker handles on its own thread.
 
 from __future__ import annotations
 
+import json
 import logging
 import sys
 
@@ -611,6 +612,18 @@ def _result(type_, key: str, default, notify: Signal) -> Property:
     return Property(type_, lambda self: self._data.get(key, default), notify=notify)
 
 
+HIDDEN_KEY = "stats/hiddenArtists"      # QSettings: JSON list of artist names
+
+
+def load_hidden(store: QSettings) -> list[str]:
+    """The stored hidden artists; anything unreadable counts as none."""
+    try:
+        names = json.loads(str(store.value(HIDDEN_KEY, "[]") or "[]"))
+    except ValueError:
+        return []
+    return [n for n in names if isinstance(n, str) and n.strip()] if isinstance(names, list) else []
+
+
 @QmlElement
 @QmlSingleton
 class Overview(QObject):
@@ -629,9 +642,13 @@ class Overview(QObject):
     heroImageChanged = Signal()
     selectRequested = Signal(str, str, str)     # profile, range, bucket ("" = by span); to OverviewWorker.select
     imageFinished = Signal(str, str)            # url, file URL ("" = failed); from the download thread
+    hiddenChanged = Signal()
+    hiddenRequested = Signal(list)              # the hidden artists; to BackendWorker.setHiddenArtists
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
+        self._hidden: list[str] = []        # artists hidden from both screens' stats (HIDDEN_KEY)
+        self._store: QSettings | None = None
         self._profiles: list[dict] = []
         self._profile = ""
         self._range = "all"
@@ -652,11 +669,47 @@ class Overview(QObject):
         QJSEngine.setObjectOwnership(Overview.instance, QJSEngine.ObjectOwnership.CppOwnership)
         return Overview.instance
 
-    def attach(self, worker: QObject, backend: QObject) -> None:
-        """Wire to an OverviewWorker and its BackendWorker (both on the backend thread: queued)."""
+    def attach(self, worker: QObject, backend: QObject, store: QSettings | None = None) -> None:
+        """Wire to an OverviewWorker and its BackendWorker (both on the backend thread: queued).
+        ``store`` keeps the hidden artists (the app's QSettings; None: kept in memory only)."""
         backend.profilesReady.connect(self.setProfiles)
         worker.resultReady.connect(self.applyResult)
         self.selectRequested.connect(worker.select)
+        self.hiddenRequested.connect(backend.setHiddenArtists)
+        self._store = store
+        if store is not None:
+            self._hidden = load_hidden(store)
+            self.hiddenChanged.emit()
+        if self._hidden:
+            self.hiddenRequested.emit(list(self._hidden))
+
+    # ------------------------------------------------------------------ hidden artists (from QML)
+
+    @Slot(str, result=bool)
+    def hideArtist(self, name: str) -> bool:
+        """Hide an artist from the Overview and Insights. False for a blank or already hidden name."""
+        name = " ".join(name.split())
+        if not name or name.casefold() in {n.casefold() for n in self._hidden}:
+            return False
+        self._set_hidden(sorted([*self._hidden, name], key=str.casefold))
+        return True
+
+    @Slot(str)
+    def unhideArtist(self, name: str) -> None:
+        self._set_hidden([n for n in self._hidden if n.casefold() != name.casefold()])
+
+    def _set_hidden(self, names: list[str]) -> None:
+        if names == self._hidden:
+            return
+        self._hidden = names
+        if self._store is not None:
+            self._store.setValue(HIDDEN_KEY, json.dumps(names))
+            self._store.sync()
+        self.hiddenChanged.emit()
+        self.hiddenRequested.emit(list(names))
+        if self._requested is not None:     # the worker computes the shown selection again
+            self._loading = True
+            self.resultChanged.emit()
 
     def deliver_image(self, url: str, path: Path | None) -> None:
         """The downloader's result callback (any thread)."""
@@ -789,6 +842,7 @@ class Overview(QObject):
     total = Property(int, lambda self: int(self._profile_meta().get("total", -1)), notify=profilesChanged)
     years = Property("QVariantList", lambda self: list(self._profile_meta().get("years", [])),
                      notify=profilesChanged)   # the profile's years with plays, newest first (year ranges)
+    hiddenArtists = Property("QStringList", lambda self: list(self._hidden), notify=hiddenChanged)
     profile = Property(str, _get_profile, notify=selectionChanged)
     range = Property(str, _get_range, notify=selectionChanged)     # a RANGES entry or "y<year>"
     bucket = Property(str, _get_bucket, notify=selectionChanged)   # a BUCKETS entry

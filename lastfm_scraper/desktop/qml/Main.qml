@@ -165,6 +165,11 @@ ApplicationWindow {
                         text: "Scraping settings…"
                         onTriggered: scrapingDialog.open()
                     }
+                    MenuItem {
+                        objectName: "hiddenItem"
+                        text: "Hidden artists…"
+                        onTriggered: hiddenDialog.open()
+                    }
                     MenuSeparator {}
                     MenuItem {
                         objectName: "autostartItem"
@@ -207,6 +212,10 @@ ApplicationWindow {
     ScrapingDialog {
         id: scrapingDialog
         now: window.now
+    }
+
+    HiddenArtistsDialog {
+        id: hiddenDialog
     }
 
     Dialog {

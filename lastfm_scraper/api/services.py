@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Collection
 from datetime import datetime, timedelta, timezone, tzinfo
 
 from sqlalchemy import Select, func, or_, select
@@ -66,13 +67,16 @@ def _agg_columns():
             func.max(Scrobble.played_at).label("last_played"))
 
 
-def artists_query(user: User, rng: DateRange, q: str | None = None, min_scrobbles: int = 1) -> tuple[Select, dict]:
+def artists_query(user: User, rng: DateRange, q: str | None = None, min_scrobbles: int = 1,
+                  hidden: Collection[int] = ()) -> tuple[Select, dict]:
     n, first, last = _agg_columns()
     stmt = (select(Artist.id, Artist.name, Artist.url, n, first, last)
             .select_from(Scrobble).join(Track, Scrobble.track_id == Track.id)
             .join(Artist, Track.artist_id == Artist.id)
             .where(Scrobble.user_id == user.id).group_by(Artist.id, Artist.name, Artist.url))
     stmt = rng.apply(stmt, Scrobble.played_at)
+    if hidden:
+        stmt = stmt.where(Artist.id.not_in(hidden))
     if q:
         stmt = stmt.where(Artist.name_key.like(_like(q), escape="\\"))
     if min_scrobbles > 1:
@@ -101,13 +105,15 @@ def albums_query(user: User, rng: DateRange, q: str | None = None, artist: str |
 
 
 def tracks_query(user: User, rng: DateRange, q: str | None = None, artist: str | None = None,
-                 min_scrobbles: int = 1) -> tuple[Select, dict]:
+                 min_scrobbles: int = 1, hidden: Collection[int] = ()) -> tuple[Select, dict]:
     n, first, last = _agg_columns()
     stmt = (select(Track.id, Track.name, Track.url, Artist.name.label("artist"), n, first, last)
             .select_from(Scrobble).join(Track, Scrobble.track_id == Track.id)
             .join(Artist, Track.artist_id == Artist.id)
             .where(Scrobble.user_id == user.id).group_by(Track.id, Track.name, Track.url, Artist.name))
     stmt = rng.apply(stmt, Scrobble.played_at)
+    if hidden:
+        stmt = stmt.where(Track.artist_id.not_in(hidden))
     if q:
         stmt = stmt.where(Track.name_key.like(_like(q), escape="\\"))
     if artist:
@@ -188,8 +194,13 @@ def tag_row(t: UserTag) -> dict:
 
 # --------------------------------------------------------------------------- stats
 
-def summary(session: Session, user: User, rng: DateRange) -> dict:
-    base = rng.apply(select(Scrobble).where(Scrobble.user_id == user.id), Scrobble.played_at).subquery()
+def summary(session: Session, user: User, rng: DateRange, hidden: Collection[int] = ()) -> dict:
+    """Counts for the range; ``hidden`` artist ids are left out (the desktop app's choice; the API
+    never passes any)."""
+    base = select(Scrobble).where(Scrobble.user_id == user.id)
+    if hidden:
+        base = base.where(Scrobble.track_id.not_in(select(Track.id).where(Track.artist_id.in_(hidden))))
+    base = rng.apply(base, Scrobble.played_at).subquery()
     row = session.execute(select(
         func.count(base.c.id), func.min(base.c.played_at), func.max(base.c.played_at),
         func.count(func.distinct(base.c.track_id)), func.count(func.distinct(base.c.album_id)),

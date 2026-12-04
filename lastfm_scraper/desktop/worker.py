@@ -51,6 +51,7 @@ class BackendWorker(QObject):
     profilesReady = Signal(list)        # profile_row() per known profile (stored count, total); only sent when changed
     databaseError = Signal(str)         # the database can't be opened or polled; "" once it can again
     quitReady = Signal()                # after beginQuit/forceQuit: this app's run has ended (or was abandoned)
+    hiddenChanged = Signal()            # the hidden artists changed: the screens compute again
 
     def __init__(self, settings: Settings, session_factory: sessionmaker[Session] | None = None,
                  fetcher_factory: Callable[[], Fetcher] | None = None,
@@ -86,6 +87,7 @@ class BackendWorker(QObject):
         self._quit_sent = False
         # A selection's plays with their local times, shared by the Overview and Insights workers.
         self.plays = plays.PlaysCache()
+        self.hidden_artists: tuple[str, ...] = ()       # names the user hid from the screens' stats
         # Auto-resume and scheduled sync (desktop/automation.py), both off unless the user turns them on.
         self.prefs = automation.parse_prefs(automation_prefs)
         self.meter = automation.RunMeter()
@@ -243,6 +245,16 @@ class BackendWorker(QObject):
         """Auto-resume and the sync interval, from the app (see desktop/automation.py)."""
         self.prefs = automation.parse_prefs(prefs)
         self._sync_attempts.clear()
+
+    @Slot(list)
+    def setHiddenArtists(self, names: list) -> None:
+        """The artists the user hid from the Overview and Insights (names; matched ignoring case).
+        Stored plays are unchanged; only what the screens count."""
+        hidden = tuple(str(n) for n in names)
+        if hidden != self.hidden_artists:
+            self.hidden_artists = hidden
+            self.plays.clear()
+            self.hiddenChanged.emit()
 
     def _set_overrides(self, overrides: dict) -> None:
         self.overrides = scraping.sanitize(overrides, self.settings)
@@ -450,6 +462,13 @@ class OverviewWorker(QObject):
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._compute)
         backend.profilesReady.connect(self.profilesChanged)    # same thread once moved: direct
+        backend.hiddenChanged.connect(self.hiddenChanged)
+
+    @Slot()
+    def hiddenChanged(self) -> None:
+        self._base_key = None           # query again, now
+        if self._selection is not None:
+            self._timer.start(0)
 
     @Slot(str, str, str)
     def select(self, profile: str, range_key: str, bucket: str) -> None:
@@ -482,7 +501,8 @@ class OverviewWorker(QObject):
         started = time.perf_counter()
         try:
             with self.backend.session_factory() as s:
-                data = overview.overview(s, profile, range_key, bucket, tz=tz, plays_cache=self.backend.plays)
+                data = overview.overview(s, profile, range_key, bucket, tz=tz, plays_cache=self.backend.plays,
+                                         hidden=self.backend.hidden_artists)
         except Exception as exc:  # noqa: BLE001 - shown on the page; the next selection tries again
             log.exception("overview query failed")
             self._base_key = None
@@ -528,6 +548,13 @@ class InsightsWorker(QObject):
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._compute)
         backend.profilesReady.connect(self.profilesChanged)    # same thread once moved: direct
+        backend.hiddenChanged.connect(self.hiddenChanged)
+
+    @Slot()
+    def hiddenChanged(self) -> None:
+        self._results.clear()
+        if self._selection is not None:
+            self._timer.start(0)
 
     @Slot(str, str)
     def select(self, profile: str, range_key: str) -> None:
@@ -562,7 +589,8 @@ class InsightsWorker(QObject):
         started = time.perf_counter()
         try:
             with self.backend.session_factory() as s:
-                data = insights.insights(s, profile, range_key, tz=tz, plays_cache=self.backend.plays)
+                data = insights.insights(s, profile, range_key, tz=tz, plays_cache=self.backend.plays,
+                                         hidden=self.backend.hidden_artists)
         except Exception as exc:  # noqa: BLE001 - shown on the page; the next selection tries again
             log.exception("insights query failed")
             self.resultReady.emit({"request": list(request), "error": f"{type(exc).__name__}: {exc}"})
@@ -653,8 +681,9 @@ class ImagePrefetcher(QObject):
         tz = self.tz or overview.local_tz()
         shared = plays.PlaysCache(size=1)       # one load for both screens; not the screens' own cache
         with self.backend.session_factory() as s:
-            ov = overview.overview(s, profile, range_key, tz=tz, plays_cache=shared)
-            ins = insights.insights(s, profile, range_key, tz=tz, plays_cache=shared)
+            hidden = self.backend.hidden_artists
+            ov = overview.overview(s, profile, range_key, tz=tz, plays_cache=shared, hidden=hidden)
+            ins = insights.insights(s, profile, range_key, tz=tz, plays_cache=shared, hidden=hidden)
         rows = []
         if ov is not None:
             rows += [r["candidates"] for r in ov["artists"] + ov["tracks"]]

@@ -175,7 +175,7 @@ class DesktopApp(QObject):
         self.image_cache = images.ImageCache(settings.image_cache_dir, is_image=bridge.qt_is_image)
         self.overview = bridge.Overview()
         self.overview_worker = OverviewWorker(self.worker, self.image_cache)
-        self.overview.attach(self.overview_worker, self.worker)
+        self.overview.attach(self.overview_worker, self.worker, store=QSettings())   # + hidden artists
         self.insights = bridge.Insights()           # follows the Overview's profile and range
         self.insights_worker = InsightsWorker(self.worker, self.image_cache)
         self.insights.attach(self.insights_worker, self.overview)

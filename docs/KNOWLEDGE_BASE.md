@@ -345,6 +345,11 @@ album covers · an Insights view (chart gallery). All PM recommendations accepte
   albums, top track share), and for "All stored" only: how fast the top artists reached 50 plays
   and habits by year. A story without data hides its card. Album depth counts tracks *played*;
   album tracklists aren't stored.
+* Hidden artists (☰ → "Hidden artists…"): names kept in QSettings `stats/hiddenArtists` (JSON
+  list), matched by `name_key`. Left out of every Overview and Insights number (services
+  `summary`/`artists_query`/`tracks_query` take `hidden` ids; `plays.load` filters; the plays
+  cache keys on the set). Only the stored count/coverage still counts them. The API never hides
+  anything and the database is untouched.
 * Tray tooltip: today's stored plays and the newest stored play of the shown profile (as fresh
   as the last sync). Theme menu: "Match system" follows the desktop's light/dark preference
   (Light, else Graphite).
