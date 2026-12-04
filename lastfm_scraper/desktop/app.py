@@ -13,7 +13,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QMetaObject, QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QMetaObject, QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QIcon, QWindow
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtQml import QQmlApplicationEngine
@@ -213,7 +213,7 @@ class DesktopApp(QObject):
             self.tray.toggleWindowRequested.connect(self.toggle_window)
             self.tray.showWindowRequested.connect(self.show_window)
             self.tray.quitRequested.connect(self.request_quit)
-        self.app.setQuitOnLastWindowClosed(False)       # closing goes through eventFilter
+        self.app.setQuitOnLastWindowClosed(False)       # closing goes through Main.qml's onClosing
         self.thread = start_backend(w)
         self.downloader = images.ImageDownloader(self.image_cache, self._deliver_image)
         self.overview.request_image = self.insights.request_image = self.downloader.request
@@ -228,7 +228,7 @@ class DesktopApp(QObject):
             self.downloader.close()
             return False
         self.window = self.engine.rootObjects()[0]
-        self.window.installEventFilter(self)
+        self.window.closeRequested.connect(self._close_requested)
         self.window.visibilityChanged.connect(self._visibility_changed)
         self.window.quitRequested.connect(self.request_quit)     # the toolbar menu's Quit
         self.app.aboutToQuit.connect(self._shutdown)       # also when something else quits the app
@@ -282,16 +282,14 @@ class DesktopApp(QObject):
         if self.tray is not None:
             self.tray.set_window_visible(self._window_visible())
 
-    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
-        if obj is self.window and event.type() == QEvent.Type.Close:
-            event.ignore()
-            if self.tray is not None:
-                self.window.hide()
-                self._close_notice()
-            else:
-                self.request_quit()             # the window stays up, showing "Stopping…" if it must wait
-            return True
-        return super().eventFilter(obj, event)
+    @Slot()
+    def _close_requested(self) -> None:
+        """The window's close button (Main.qml refuses the close itself): hide to the tray, or quit."""
+        if self.tray is not None:
+            self.window.hide()
+            self._close_notice()
+        else:
+            self.request_quit()                 # the window stays up, showing "Stopping…" if it must wait
 
     def _close_notice(self) -> None:
         settings = QSettings()
@@ -350,7 +348,7 @@ class DesktopApp(QObject):
             self.downloader.close()                     # never waits for a download in flight
         if self.window is not None:
             self.window.visibilityChanged.disconnect(self._visibility_changed)
-            self.window.removeEventFilter(self)
+            self.window.closeRequested.disconnect(self._close_requested)
             self.window = None
         self.app.aboutToQuit.disconnect(self._shutdown)
 

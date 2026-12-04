@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import textwrap
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -483,7 +484,7 @@ def test_prefetcher_walks_every_range_once_per_stored_count(qapp, collected, set
     from lastfm_scraper.desktop.worker import ImagePrefetcher
 
     worker = BackendWorker(settings, collected)
-    pre = ImagePrefetcher(worker, TOKYO, delay_ms=0, tick_ms=0)
+    pre = ImagePrefetcher(worker, TOKYO, delay_ms=0, tick_ms=0, refresh_s=0)
     lists, busy = [], [100]
     pre.prefetch = lists.append
     pre.pending = lambda: busy[0]
@@ -509,3 +510,13 @@ def test_prefetcher_walks_every_range_once_per_stored_count(qapp, collected, set
     for _ in range(20):
         qapp.processEvents()
     assert len(pre.computed) == 10
+
+    pre.refresh_s = 600                                             # a collection storing page after page:
+    for stored in (27, 28, 29):                                     # not walked again so soon
+        worker.profilesReady.emit([dict(rows[0], stored=stored)])
+        for _ in range(20):
+            qapp.processEvents()
+    assert len(pre.computed) == 10
+    pre._walked["alice"] = (26, time.monotonic() - 601)             # ten minutes later: once more
+    worker.profilesReady.emit([dict(rows[0], stored=30)])
+    spin(qapp, lambda: len(pre.computed) == 15)

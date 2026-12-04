@@ -40,6 +40,15 @@ ApplicationWindow {
     palette.shadow: Qt.darker(Theme.bg, 2.0)
 
     signal quitRequested()      // the menu's Quit: the app stops this app's run after its page, then exits
+    signal closeRequested()     // the window's close button: the app hides to the tray (or quits without one)
+
+    // Handled here, not by a Python event filter on the window: that would run Python for every
+    // event the window gets (each wheel notch, mouse move, frame), waiting on the GIL whenever a
+    // background thread computes.
+    onClosing: close => {
+        close.accepted = false
+        window.closeRequested()
+    }
 
     readonly property var pages: ["Collection", "Overview", "Insights"]
     property int currentPage: 0

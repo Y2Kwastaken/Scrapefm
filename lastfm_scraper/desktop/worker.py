@@ -47,6 +47,7 @@ FORCE_RUN_END_S = 5         # force-quit: then how long the run gets to record t
 PREFETCH_DELAY_MS = 20_000  # image prefetching starts this long after the first profile list ...
 PREFETCH_TICK_MS = 1_500    # ... one profile range per tick ...
 PREFETCH_MAX_PENDING = 40   # ... while the downloader has at most this many lists waiting
+PREFETCH_REFRESH_S = 600    # a profile whose stored count changed is walked again at most this often
 OVERVIEW_REFRESH_S = 30     # a profile whose stored count grows (a run is storing plays): recomputed at most this often
 INSIGHTS_CACHE = 8          # Insights results kept per (profile, range, local date)
 
@@ -716,14 +717,18 @@ class ImagePrefetcher(QObject):
     For each profile with plays and each range (the rolling ones, then each year with plays, newest
     first) it computes what the Overview and Insights would show, one range per tick, and hands each
     row's image candidates to ``prefetch`` (the downloader's background queue, which only works
-    while no screen waits). Again for a profile whose stored count changed (after a run). Waits while
-    ``pending()`` reports a long queue, and starts ``delay_ms`` after the first profile list."""
+    while no screen waits). Again for a profile whose stored count changed, at most every
+    ``refresh_s`` seconds: a collection stores a page every few seconds, and walking every range
+    after each would keep the backend thread computing (and holding the GIL) the whole time. Waits
+    while ``pending()`` reports a long queue, and starts ``delay_ms`` after the first profile list."""
 
     def __init__(self, backend: BackendWorker, tz: tzinfo | None = None, *, delay_ms: int = PREFETCH_DELAY_MS,
-                 tick_ms: int = PREFETCH_TICK_MS) -> None:
+                 tick_ms: int = PREFETCH_TICK_MS, refresh_s: float = PREFETCH_REFRESH_S) -> None:
         super().__init__(backend)
         self.backend = backend
         self.tz = tz
+        self.refresh_s = refresh_s
+        self._walked: dict[str, tuple[int, float]] = {}    # profile -> (stored count, when) of its last walk
         self.delay_ms, self.tick_ms = delay_ms, tick_ms
         self.prefetch: Callable[[list[str]], None] = lambda candidates: None   # the app sets the downloader's
         self.pending: Callable[[], int] = lambda: 0
@@ -739,11 +744,18 @@ class ImagePrefetcher(QObject):
     @Slot(list)
     def profilesChanged(self, profiles: list) -> None:
         todo = []
+        now = time.monotonic()
         for p in profiles:
             if p["stored"] <= 0:
                 continue
+            stored = p["stored"]
+            walked = self._walked.get(p["username"])
+            if walked is not None and walked[0] != stored and now - walked[1] < self.refresh_s:
+                stored = walked[0]          # changed again too soon: keep the last walk's ranges
+            else:
+                self._walked[p["username"]] = (stored, now if walked is None or walked[0] != stored else walked[1])
             for range_key in (*overview.RANGES, *(f"y{y}" for y in p.get("years", []))):
-                key = (p["username"], p["stored"], range_key)
+                key = (p["username"], stored, range_key)
                 if key not in self._done:
                     todo.append(key)
         self._todo = todo
