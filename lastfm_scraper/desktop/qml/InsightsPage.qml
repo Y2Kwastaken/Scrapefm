@@ -93,6 +93,47 @@ Item {
                 Layout.fillWidth: true
             }
 
+            // "Save as picture": the whole page as a PNG in Pictures/Last.fm Scrape.
+            RowLayout {
+                spacing: Theme.unit
+                Layout.fillWidth: true
+                visible: Insights.ready
+                Item { Layout.fillWidth: true }
+                Label {
+                    id: savedLabel
+                    objectName: "pictureSaved"
+                    property string path: ""
+                    visible: text !== ""
+                    color: Theme.dim
+                    font.pixelSize: 13
+                    elide: Text.ElideLeft
+                    Layout.maximumWidth: content.width * 0.6
+                    TapHandler {
+                        enabled: savedLabel.path !== ""
+                        cursorShape: Qt.PointingHandCursor
+                        onTapped: Qt.openUrlExternally(Insights.fileUrl(savedLabel.path))
+                    }
+                }
+                FormButton {
+                    objectName: "savePicture"
+                    text: "Save as picture"
+                    onClicked: {
+                        var path = Insights.picturePath()
+                        if (path === "") {
+                            savedLabel.path = ""
+                            savedLabel.text = "Can't create the Pictures folder."
+                            return
+                        }
+                        savedLabel.text = "Saving…"
+                        content.grabToImage(function(result) {
+                            var ok = result.saveToFile(path)
+                            savedLabel.path = ok ? path : ""
+                            savedLabel.text = ok ? "Saved to " + path : "Couldn't save " + path
+                        })
+                    }
+                }
+            }
+
             StatusBanner {
                 objectName: "insightsError"
                 visible: Insights.error !== ""
@@ -346,6 +387,23 @@ Item {
                     }
                 }
                 ChartCard {
+                    objectName: "forgottenCard"
+                    title: "Forgotten favourites"
+                    note: "100+ plays, none in the last year"
+                    visible: (Insights.stories.forgotten || []).length > 0
+                    bodyHeight: forgottenList.implicitHeight
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true             // both cards of a row end level
+                    Layout.preferredWidth: 1
+                    StoryList {
+                        id: forgottenList
+                        prefix: "forgotten"
+                        rows: Insights.stories.forgotten || []
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                    }
+                }
+                ChartCard {
                     objectName: "habitsCard"
                     title: "Habits by year"
                     note: "all time, local time"
@@ -354,6 +412,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true             // both cards of a row end level
                     Layout.preferredWidth: 1
+                    Layout.columnSpan: 2                // the last card: the grid's full width
                     StoryList {
                         id: habitsList
                         prefix: "habits"

@@ -345,11 +345,30 @@ album covers · an Insights view (chart gallery). All PM recommendations accepte
   albums, top track share), and for "All stored" only: how fast the top artists reached 50 plays
   and habits by year. A story without data hides its card. Album depth counts tracks *played*;
   album tracklists aren't stored.
-* Hidden artists (☰ → "Hidden artists…"): names kept in QSettings `stats/hiddenArtists` (JSON
-  list), matched by `name_key`. Left out of every Overview and Insights number (services
-  `summary`/`artists_query`/`tracks_query` take `hidden` ids; `plays.load` filters; the plays
-  cache keys on the set). Only the stored count/coverage still counts them. The API never hides
-  anything and the database is untouched.
+* Hidden artists and tracks (☰ → "Hidden artists and tracks…", or right-click a row): QSettings
+  `stats/hiddenArtists` (JSON names) and `stats/hiddenTracks` (JSON `{artist, track}`), matched by
+  `name_key`; resolved to ids by `plays.hidden_ids()` → `plays.Hidden`. Left out of every Overview
+  and Insights number, search and the year comparison (services `summary`/`artists_query`/
+  `tracks_query` take `hidden`/`hidden_tracks` ids; `plays.load` filters; the plays cache keys on
+  them). The artist page still opens a hidden artist. Only the stored count/coverage counts them.
+  The API never hides anything and the database is untouched.
+* Rows naming an artist (top lists, on repeat, stories, search): click opens the artist page,
+  right-click opens the one shared menu (open / hide track / hide artist) via `Explore.showMenu`.
+* Explore (`desktop/explore.py`, `ExploreWorker`, `Explore` singleton): search (Ctrl+F; names
+  containing the text, 6 per kind), artist page (rank, share, first/last, best day/year, plays per
+  month, top tracks/albums), compare two years (stats, top 5, risers/fallers). Each ≈ 0.1–0.2 s
+  on 187k plays; a stale answer is dropped by its echoed request.
+* Eras survive one month where the artist slips to 2nd/3rd (≥ 5 %) if they lead again the month
+  after. Forgotten favourites (all stored): ≥ 100 plays, none in the 365 days before the newest
+  play. On this day (Overview, all stored): today's local date in earlier years, plays and the
+  top track.
+* ☰ → Back up database: SQLite online backup from a read-only connection to
+  `data/backups/lastfm-YYYYMMDD-HHMMSS.db` (`desktop/backup.py`); never overwrites or deletes.
+* Milestone notes (`desktop/milestones.py`, tray): the Last.fm total passing each 10,000, and a new
+  longest streak (≥ 7 days) when the newest stored play moves. Baselines are taken at start, so
+  nothing fires for what was already true or for backfilled old plays.
+* Insights → "Save as picture": the whole page via `grabToImage` to
+  `<Pictures>/Last.fm Scrape/<profile>-<range>-<time>.png`.
 * Tray tooltip: today's stored plays and the newest stored play of the shown profile (as fresh
   as the last sync). Theme menu: "Match system" follows the desktop's light/dark preference
   (Light, else Graphite).

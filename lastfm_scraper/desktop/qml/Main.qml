@@ -148,6 +148,18 @@ ApplicationWindow {
                     objectName: "mainMenu"
                     onAboutToShow: Autostart.refresh()     // the entry may have been removed elsewhere
 
+                    MenuItem {
+                        objectName: "searchItem"
+                        text: "Search…"
+                        onTriggered: searchDialog.open()
+                    }
+                    MenuItem {
+                        objectName: "compareItem"
+                        text: "Compare years…"
+                        enabled: Overview.years.length >= 2
+                        onTriggered: compareDialog.open()
+                    }
+                    MenuSeparator {}
                     Menu {
                         title: "Theme"
                         // One item per Theme.names entry; written out so each has an objectName.
@@ -166,8 +178,14 @@ ApplicationWindow {
                         onTriggered: scrapingDialog.open()
                     }
                     MenuItem {
+                        objectName: "backupItem"
+                        text: Collection.backupState === "running" ? "Backing up…" : "Back up database"
+                        enabled: Collection.backupState !== "running"
+                        onTriggered: { Collection.backup(); backupDialog.open() }
+                    }
+                    MenuItem {
                         objectName: "hiddenItem"
-                        text: "Hidden artists…"
+                        text: "Hidden artists and tracks…"
                         onTriggered: hiddenDialog.open()
                     }
                     MenuSeparator {}
@@ -214,8 +232,92 @@ ApplicationWindow {
         now: window.now
     }
 
-    HiddenArtistsDialog {
+    HiddenDialog {
         id: hiddenDialog
+    }
+    SearchDialog {
+        id: searchDialog
+    }
+    Dialog {
+        id: backupDialog
+        objectName: "backupDialog"
+        title: "Back up database"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        Overlay.modal: Rectangle { color: Theme.scrim }
+        width: Math.min(560, parent ? parent.width - 2 * Theme.windowMargin : 560)
+        footer: DialogButtonBox {
+            FormButton {
+                objectName: "backupOpenFolder"
+                text: "Open folder"
+                visible: Collection.backupState === "done"
+                onClicked: Qt.openUrlExternally(Collection.backupFolderUrl)
+            }
+            FormButton {
+                text: "Close"
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+        }
+        Label {
+            objectName: "backupText"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            wrapMode: Text.WrapAnywhere
+            color: Collection.backupState === "failed" ? Theme.err : Theme.text
+            text: Collection.backupState === "running" ? "Copying the database…"
+                  : Collection.backupState === "done" ? "Saved a copy to " + Collection.backupPath
+                  : Collection.backupState === "failed" ? "The backup failed: " + Collection.backupError : ""
+        }
+    }
+    CompareDialog {
+        id: compareDialog
+    }
+    ArtistDialog {
+        id: artistDialog
+    }
+
+    Shortcut {
+        sequences: [StandardKey.Find]
+        onActivated: searchDialog.open()
+    }
+
+    // The one artist/track menu every list shares (a right-click calls Explore.showMenu).
+    Menu {
+        id: nameMenu
+        objectName: "nameMenu"
+        property string artist: ""
+        property string track: ""
+        MenuItem {
+            objectName: "nameMenuOpen"
+            text: "Open " + nameMenu.artist
+            onTriggered: Explore.openArtist(nameMenu.artist)
+        }
+        MenuSeparator {}
+        MenuItem {
+            objectName: "nameMenuHideTrack"
+            text: "Hide track “" + nameMenu.track + "”"
+            visible: nameMenu.track !== ""
+            height: visible ? implicitHeight : 0
+            onTriggered: Overview.hideTrack(nameMenu.artist, nameMenu.track)
+        }
+        MenuItem {
+            objectName: "nameMenuHideArtist"
+            text: "Hide artist " + nameMenu.artist
+            onTriggered: Overview.hideArtist(nameMenu.artist)
+        }
+    }
+    Connections {
+        target: Explore
+        function onMenuRequested(artist, track) {
+            nameMenu.artist = artist
+            nameMenu.track = track
+            nameMenu.popup()
+        }
+        function onArtistOpened() {
+            searchDialog.close()
+            artistDialog.open()
+        }
     }
 
     Dialog {

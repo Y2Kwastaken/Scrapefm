@@ -60,7 +60,7 @@ class Snapshot:
 
 @dataclass(frozen=True)
 class Notification:
-    kind: str       # captcha | login | blocked | completed | failed | budget | cooldown_over
+    kind: str       # captcha | login | blocked | completed | failed | budget | cooldown_over | milestone
     title: str
     body: str
 

@@ -116,3 +116,42 @@ def test_tray_tooltip():
     assert tooltip_text("Idle", {"todayPlays": 1, "lastPlayed": ""}) == "Last.fm Scrape · Idle\nToday: 1 play"
     assert tooltip_text("Collecting", {"todayPlays": 1234, "lastPlayed": "Song – Band"}) == (
         "Last.fm Scrape · Collecting\nToday: 1,234 plays · last: Song – Band")
+
+
+def test_an_era_survives_one_month_in_second_place(lib):
+    for mo in (1, 2, 4, 5):
+        lib.play("Alpha", "a", tokyo(2025, mo, 2, 12), n=10)
+    lib.play("Alpha", "a", tokyo(2025, 3, 2, 12), n=4)         # March: 2nd behind Beta ...
+    lib.play("Beta", "b", tokyo(2025, 3, 9, 12), n=6)          # ... and leads again in April
+    lib.play("Alpha", "a", tokyo(2025, 7, 2, 12), n=3)          # July: 2nd, but June had no Alpha
+    lib.play("Gamma", "g", tokyo(2025, 7, 9, 12), n=6)
+    filler(lib, 2025, 6)
+    [era] = story(lib, "eras")
+    assert (era["artist"], era["months"], era["share"]) == ("Alpha", 5, 88)    # Jan - May, 44 of 50
+    assert era["secondary"] == "Jan – May 2025 · 5 months"
+
+
+def test_forgotten_favourites(lib):
+    lib.play("Old Love", "o", tokyo(2023, 4, 1, 12), n=120, every=timedelta(hours=2))
+    lib.play("Small", "s", tokyo(2023, 4, 1, 12), n=20)                 # too few plays
+    lib.play("Current", "c", tokyo(2024, 1, 1, 12), n=150, every=timedelta(days=5))     # into 2026
+    lib.play("Now", "n", tokyo(2026, 11, 30, 12))
+    [row] = story(lib, "forgotten")
+    assert (row["artist"], row["plays"], row["peakYear"]) == ("Old Love", 120, 2023)
+    assert row["secondary"] == "last played 11 Apr 2023 · most in 2023" and row["value"] == "120 plays"
+    assert story(lib, "forgotten", "y2023") == []                      # all stored only
+
+
+def test_on_this_day_in_earlier_years(lib):
+    lib.play("Old", "Song", tokyo(2024, 12, 2, 0, 5), n=2)        # 2 Dec in Tokyo (1 Dec in UTC)
+    lib.play("Old", "Other", tokyo(2024, 12, 2, 23, 0))
+    lib.play("Old", "Late", tokyo(2024, 12, 3, 0, 1))             # 3 Dec: not today
+    lib.play("Older", "Hit", tokyo(2022, 12, 2, 12))
+    lib.play("Now", "Today", tokyo(2026, 12, 2, 9))               # this year: not listed
+    with lib.sf() as s:
+        rows = overview.overview(s, "alice", "all", tz=TOKYO, now=NOW)["onThisDay"]
+        assert overview.overview(s, "alice", "12m", tz=TOKYO, now=NOW)["onThisDay"] == []
+        hidden = overview.overview(s, "alice", "all", tz=TOKYO, now=NOW, hidden=["older"])["onThisDay"]
+    assert [(r["year"], r["plays"], r["track"]) for r in rows] == [(2024, 3, "Song"), (2022, 1, "Hit")]
+    assert rows[0]["primary"] == "2024 · 2 years ago" and rows[0]["secondary"] == "most played: Song – Old"
+    assert rows[1]["value"] == "1 play" and [r["year"] for r in hidden] == [2024]

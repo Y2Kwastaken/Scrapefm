@@ -18,7 +18,7 @@ from collections.abc import Collection
 from datetime import date, datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from lastfm_scraper.api import services
@@ -92,10 +92,10 @@ def default_bucket(span: timedelta) -> str:
 
 def overview(session: Session, username: str, range_key: str, bucket: str = "", *, tz: tzinfo,
              now: datetime | None = None, plays_cache: plays.PlaysCache | None = None,
-             hidden: Collection[str] = ()) -> dict | None:
+             hidden: Collection[str] = (), hidden_tracks: Collection[tuple[str, str]] = ()) -> dict | None:
     """Everything the Overview screen shows for one profile and range, or None for an unknown profile.
-    Artists named in ``hidden`` (the user's "hidden from stats" list) are left out of everything but
-    the stored count.
+    Artists named in ``hidden`` and (artist, track) pairs in ``hidden_tracks`` (the user's "hidden
+    from stats" lists) are left out of everything but the stored count.
 
     ``bucket`` "" picks :func:`default_bucket` for the range's span; :func:`rebucket` switches it
     later without a query (the plays are counted per local day once, then rolled up). Image
@@ -107,12 +107,14 @@ def overview(session: Session, username: str, range_key: str, bucket: str = "", 
     if user is None:
         return None
     rng = date_range(range_key, tz, now)
-    hidden_ids = plays.hidden_ids(session, hidden)
-    summary = services.summary(session, user, rng, hidden_ids)
+    hidden_ids = plays.hidden_ids(session, hidden, hidden_tracks)
+    summary = services.summary(session, user, rng, hidden_ids.artists, hidden_ids.tracks)
     stored = session.scalar(select(func.count()).select_from(Scrobble).where(Scrobble.user_id == user.id)) or 0
 
-    artists = _top(session, services.artists_query(user, rng, hidden=hidden_ids), TOP_N)
-    tracks = _top(session, services.tracks_query(user, rng, hidden=hidden_ids), TOP_N)
+    artists = _top(session, services.artists_query(user, rng, hidden=hidden_ids.artists,
+                                                   hidden_tracks=hidden_ids.tracks), TOP_N)
+    tracks = _top(session, services.tracks_query(user, rng, hidden=hidden_ids.artists,
+                                                 hidden_tracks=hidden_ids.tracks), TOP_N)
     top_plays = artists[0]["scrobbles"] if artists else 0
     artist_rows = [{"rank": i, "name": a["name"], "plays": a["scrobbles"],
                     "fraction": a["scrobbles"] / top_plays if top_plays else 0.0,
@@ -125,7 +127,7 @@ def overview(session: Session, username: str, range_key: str, bucket: str = "", 
     hero = None
     if artists:
         top = artists[0]
-        best = _top(session, services.tracks_query(user, rng, artist=top["name"]), 1)
+        best = _top(session, services.tracks_query(user, rng, artist=top["name"], hidden_tracks=hidden_ids.tracks), 1)
         hero = {"name": top["name"], "plays": top["scrobbles"],
                 "share": 100.0 * top["scrobbles"] / summary["scrobbles"] if summary["scrobbles"] else 0.0,
                 "track": best[0]["name"] if best else "", "trackPlays": best[0]["scrobbles"] if best else 0,
@@ -147,8 +149,56 @@ def overview(session: Session, username: str, range_key: str, bucket: str = "", 
         "days": days, "span": (lo, hi),        # for rebucket()
         "now": now or datetime.now(timezone.utc),
         "milestones": milestones(session, local) if range_key == "all" else None,
+        "onThisDay": on_this_day(session, user, tz, now or datetime.now(timezone.utc), hidden_ids)
+        if range_key == "all" else [],
     }
     return rebucket(data, bucket)
+
+
+def on_this_day(session: Session, user: User, tz: tzinfo, now: datetime,
+                hidden: plays.Hidden = plays.NOTHING_HIDDEN) -> list[dict]:
+    """Today's local date in each earlier year with plays, newest first: the day's plays and its most
+    played track (ties: the earliest played). 29 February only in leap years."""
+    today = now.astimezone(tz).date()
+    first = session.scalar(select(func.min(Scrobble.played_at)).where(Scrobble.user_id == user.id))
+    if first is None:
+        return []
+    first_year = services._aware(first).astimezone(tz).year
+    bounds = []
+    for year in range(today.year - 1, first_year - 1, -1):
+        try:
+            day = today.replace(year=year)
+        except ValueError:                  # 29 February
+            continue
+        start = _midnight(day, tz)
+        bounds.append((year, start, _midnight(day + timedelta(days=1), tz)))
+    if not bounds:
+        return []
+    window = or_(*[and_(Scrobble.played_at >= a, Scrobble.played_at < b) for _, a, b in bounds])
+    stmt = (select(Scrobble.played_at, Scrobble.track_id).join(Track, Scrobble.track_id == Track.id)
+            .where(Scrobble.user_id == user.id, window).order_by(Scrobble.played_at, Scrobble.id))
+    if hidden.artists:
+        stmt = stmt.where(Track.artist_id.not_in(hidden.artists))
+    if hidden.tracks:
+        stmt = stmt.where(Scrobble.track_id.not_in(hidden.tracks))
+    per_year: dict[int, Counter] = {}
+    for played_at, track in session.execute(stmt):
+        year = services._aware(played_at).astimezone(tz).year
+        per_year.setdefault(year, Counter())[track] += 1        # Counter keeps first-seen order on ties
+    if not per_year:
+        return []
+    top = {y: c.most_common(1)[0][0] for y, c in per_year.items()}
+    names = {r.id: r for r in session.execute(
+        select(Track.id, Track.name, Artist.name.label("artist")).join(Artist, Track.artist_id == Artist.id)
+        .where(Track.id.in_(set(top.values()))))}
+    rows = []
+    for year in sorted(per_year, reverse=True):
+        n, t, ago = sum(per_year[year].values()), names[top[year]], today.year - year
+        rows.append({"primary": f"{year} · {ago} {'year' if ago == 1 else 'years'} ago",
+                     "secondary": f"most played: {t.name} – {t.artist}",
+                     "value": f"{n:,} {'play' if n == 1 else 'plays'}",
+                     "year": year, "plays": n, "track": t.name, "artist": t.artist})
+    return rows
 
 
 def milestones(session: Session, local: plays.LocalPlays) -> dict | None:

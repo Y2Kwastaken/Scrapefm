@@ -243,7 +243,7 @@ def test_insights_render_every_theme_and_range_with_fallbacks(qapp, insights_win
     for key, card in (("eras", "erasCard"), ("hooks", "hooksCard"), ("habits", "habitsCard")):
         assert find(root, card).property("visible") is bool(stories[key])
     shown = [find(root, c) for c in ("erasCard", "obsessionsCard", "slowBurnersCard", "albumDepthCard",
-                                       "hooksCard", "habitsCard") if find(root, c).property("visible")]
+                                       "hooksCard", "forgottenCard") if find(root, c).property("visible")]
     for left, right in zip(shown[::2], shown[1::2]):                  # the grid's rows end level
         assert left.property("y") == right.property("y") and left.property("height") == right.property("height")
 
@@ -398,3 +398,27 @@ def test_app_insights_keep_the_selection_and_download_only_shown_images(qapp, de
     assert d.overview.range == "7d" and find(d.window, "overviewRange").property("currentIndex") == 3
     assert d.overview.scrobbles == d.insights.recap["scrobbles"]   # the same selection on both screens
     assert d.overview_worker.computations == 1 and d.worker.plays.loads == 2   # one read per selection
+
+
+def test_save_as_picture(qapp, insights_window, tmp_path, monkeypatch):
+    from lastfm_scraper.desktop import bridge
+
+    class Paths:                                   # Pictures under tmp_path, never the real one
+        StandardLocation = bridge.QStandardPaths.StandardLocation
+
+        @staticmethod
+        def writableLocation(_):
+            return str(tmp_path / "Pictures")
+
+    monkeypatch.setattr(bridge, "QStandardPaths", Paths)
+    ov, ins, worker, root = insights_window
+    QMetaObject.invokeMethod(find(root, "page_Insights"), "click")
+    ov.setProfiles(profiles())
+    spin(qapp, lambda: ins.ready)
+    QMetaObject.invokeMethod(find(root, "savePicture"), "click")
+    spin(qapp, lambda: find(root, "pictureSaved").property("text").startswith("Saved to "))
+    [png_path] = (tmp_path / "Pictures" / "Last.fm Scrape").iterdir()
+    assert png_path.name.startswith("alice-all-") and png_path.suffix == ".png"
+    from PySide6.QtGui import QImage
+    image = QImage(str(png_path))
+    assert not image.isNull() and image.height() > image.width()     # the whole page, not the window

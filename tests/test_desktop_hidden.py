@@ -11,7 +11,14 @@ from lastfm_scraper.api import services  # noqa: E402
 from lastfm_scraper.daterange import DateRange  # noqa: E402
 from lastfm_scraper.db import User  # noqa: E402
 from lastfm_scraper.desktop import overview, plays  # noqa: E402
-from lastfm_scraper.desktop.bridge import HIDDEN_KEY, Insights, Overview, load_hidden  # noqa: E402
+from lastfm_scraper.desktop.bridge import (  # noqa: E402
+    HIDDEN_KEY,
+    HIDDEN_TRACKS_KEY,
+    Insights,
+    Overview,
+    load_hidden,
+    load_hidden_tracks,
+)
 from lastfm_scraper.desktop.worker import (  # noqa: E402
     BackendWorker,
     InsightsWorker,
@@ -34,9 +41,9 @@ def lib(session_factory):
     return lib
 
 
-def ov(lib, hidden=()):
+def ov(lib, hidden=(), hidden_tracks=()):
     with lib.sf() as s:
-        return overview.overview(s, "alice", "all", tz=TOKYO, now=NOW, hidden=hidden)
+        return overview.overview(s, "alice", "all", tz=TOKYO, now=NOW, hidden=hidden, hidden_tracks=hidden_tracks)
 
 
 def test_hidden_artists_leave_every_count(lib):
@@ -54,6 +61,19 @@ def test_hidden_artists_leave_every_count(lib):
     assert lib.insights(hidden=["Nobody"])["recap"]["scrobbles"] == 15     # an unknown name hides nothing
 
 
+def test_hidden_tracks_leave_every_count(lib):
+    lib.play("Band", "Skit", tokyo(2026, 11, 4, 12), n=9)
+    shown, hidden = ov(lib), ov(lib, hidden_tracks=[(" band", "SKIT ")])
+    assert shown["tracks"][0]["name"] == "Skit" and shown["hero"]["track"] == "Skit"
+    assert [t["name"] for t in hidden["tracks"]] == ["Missed Scrobble", "Song", "Tune"]
+    assert hidden["hero"]["name"] == "None" and hidden["artists"][1] == {**hidden["artists"][1], "plays": 5}
+    assert hidden["tiles"]["scrobbles"] == 15 and hidden["tiles"]["tracks"] == 3
+    assert lib.insights(hidden_tracks=[("Band", "Skit")])["recap"]["scrobbles"] == 15
+    assert lib.insights(hidden_tracks=[("Other", "Skit")])["recap"]["scrobbles"] == 24    # another artist's
+    with lib.sf() as s:
+        assert len(plays.hidden_ids(s, (), [("band", "skit"), ("", "x")]).tracks) == 1
+
+
 def test_the_api_never_hides(lib):
     with lib.sf() as s:
         user = s.query(User).one()
@@ -65,7 +85,7 @@ def test_the_plays_cache_keys_on_the_hidden_set(lib):
     with lib.sf() as s:
         user = s.query(User).one()
         rng, ids = DateRange(None, None), plays.hidden_ids(s, ["None"])
-        assert len(ids) == 1 and plays.hidden_ids(s, ["", " "]) == frozenset()
+        assert len(ids.artists) == 1 and not ids.tracks and not plays.hidden_ids(s, ["", " "])
         assert len(cache.get(s, user, rng, TOKYO, 15)) == 15
         assert len(cache.get(s, user, rng, TOKYO, 15, ids)) == 7 and cache.loads == 2
         assert len(cache.get(s, user, rng, TOKYO, 15)) == 15 and cache.loads == 2
@@ -81,9 +101,9 @@ def test_the_list_is_kept_in_settings(qapp, tmp_path):
             super().__init__()
             self.got = []
 
-        @Slot(list)
-        def setHiddenArtists(self, names):
-            self.got.append(names)
+        @Slot(list, list)
+        def setHidden(self, names, tracks):
+            self.got.append((names, tracks))
 
     class FakeWorker(QObject):
         resultReady = Signal(dict)
@@ -100,12 +120,20 @@ def test_the_list_is_kept_in_settings(qapp, tmp_path):
     assert not view.hideArtist("NONE") and not view.hideArtist("   ")
     assert view.hiddenArtists == ["abba", "Missed Scrobble", "None"]
     view.unhideArtist("ABBA")
-    assert backend.got[-1] == ["Missed Scrobble", "None"]
+    assert backend.got[-1] == (["Missed Scrobble", "None"], [])
     assert load_hidden(store) == ["Missed Scrobble", "None"]
 
     again, backend2 = Overview(), FakeBackend()
     again.attach(FakeWorker(), backend2, store=store)                   # the next start
-    assert again.hiddenArtists == ["Missed Scrobble", "None"] and backend2.got == [["Missed Scrobble", "None"]]
+    assert again.hiddenArtists == ["Missed Scrobble", "None"] and backend2.got == [(["Missed Scrobble", "None"], [])]
+    assert view.hideTrack("Band", " Skit ") and not view.hideTrack("BAND", "skit") and not view.hideTrack("", "x")
+    assert view.hiddenTracks == [{"artist": "Band", "track": "Skit"}]
+    assert backend.got[-1] == (["Missed Scrobble", "None"], [{"artist": "Band", "track": "Skit"}])
+    assert load_hidden_tracks(store) == [{"artist": "Band", "track": "Skit"}]
+    view.unhideTrack("band", "skit")
+    assert view.hiddenTracks == [] and load_hidden_tracks(store) == []
+    store.setValue(HIDDEN_TRACKS_KEY, '[{"artist": "A"}, 3, {"artist": "A", "track": "T"}]')
+    assert load_hidden_tracks(store) == [{"artist": "A", "track": "T"}]
     for junk in ("not json", "{}", '[1, "", "ok"]'):
         store.setValue(HIDDEN_KEY, junk)
         assert load_hidden(store) == ([] if junk != '[1, "", "ok"]' else ["ok"])

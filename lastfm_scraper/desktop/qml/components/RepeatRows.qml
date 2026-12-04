@@ -28,6 +28,10 @@ ColumnLayout {
             required property int plays
             required property real day
             required property string image
+            NameActions {
+                artist: row.artist
+                track: row.name
+            }
             spacing: 10
             Layout.fillWidth: true
 

@@ -33,6 +33,10 @@ Card {
                 required property string artist
                 required property int plays
                 required property string image
+                NameActions {
+                    artist: row.artist
+                    track: row.name
+                }
                 spacing: Theme.unit + 4
                 Layout.fillWidth: true
 

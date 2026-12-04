@@ -1,14 +1,17 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import LastfmScrape
 import ".."
 
-// One Insights story: rows of a name, a dim line under it and a value on the right (all text comes
-// ready from stories.py).
+// Rows of a name, a dim line under it and a value on the right (all text comes ready from Python:
+// stories, on this day, search, the artist page). A row naming an artist opens its page on a click
+// (opensArtist) and the artist/track menu on a right-click.
 ColumnLayout {
     id: list
     property var rows: []
     property string prefix: "story"         // objectNames: <prefix>Row<i>, <prefix>Value<i>
+    property bool opensArtist: true
     spacing: 8
 
     Repeater {
@@ -20,6 +23,14 @@ ColumnLayout {
             objectName: list.prefix + "Row" + index
             spacing: 10
             Layout.fillWidth: true
+            readonly property string artist: modelData.artist || ""
+
+            NameActions {
+                objectName: list.prefix + "Tap" + row.index
+                artist: row.artist
+                track: row.modelData.track || ""
+                opensArtist: list.opensArtist
+            }
 
             ColumnLayout {
                 spacing: 0

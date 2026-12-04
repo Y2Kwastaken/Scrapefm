@@ -23,7 +23,18 @@ from lastfm_scraper.collector import BrowserFetcher, CollectionBusyError, Collec
 from lastfm_scraper.collector.collector import continuable_run
 from lastfm_scraper.config import Settings
 from lastfm_scraper.db import CollectionEvent, CollectionRun
-from lastfm_scraper.desktop import automation, images, insights, model, overview, plays, scraping
+from lastfm_scraper.desktop import (
+    automation,
+    backup,
+    explore,
+    images,
+    insights,
+    milestones,
+    model,
+    overview,
+    plays,
+    scraping,
+)
 
 log = logging.getLogger(__name__)
 
@@ -51,7 +62,8 @@ class BackendWorker(QObject):
     profilesReady = Signal(list)        # profile_row() per known profile (stored count, total); only sent when changed
     databaseError = Signal(str)         # the database can't be opened or polled; "" once it can again
     quitReady = Signal()                # after beginQuit/forceQuit: this app's run has ended (or was abandoned)
-    hiddenChanged = Signal()            # the hidden artists changed: the screens compute again
+    hiddenChanged = Signal()            # the hidden artists or tracks changed: the screens compute again
+    backupFinished = Signal(str, str)   # the backup's path, or "" and the error
 
     def __init__(self, settings: Settings, session_factory: sessionmaker[Session] | None = None,
                  fetcher_factory: Callable[[], Fetcher] | None = None,
@@ -87,7 +99,9 @@ class BackendWorker(QObject):
         self._quit_sent = False
         # A selection's plays with their local times, shared by the Overview and Insights workers.
         self.plays = plays.PlaysCache()
+        self.milestones = milestones.Watcher()          # round totals and new longest streaks
         self.hidden_artists: tuple[str, ...] = ()       # names the user hid from the screens' stats
+        self.hidden_tracks: tuple[tuple[str, str], ...] = ()    # (artist, track) pairs, likewise
         # Auto-resume and scheduled sync (desktop/automation.py), both off unless the user turns them on.
         self.prefs = automation.parse_prefs(automation_prefs)
         self.meter = automation.RunMeter()
@@ -246,15 +260,40 @@ class BackendWorker(QObject):
         self.prefs = automation.parse_prefs(prefs)
         self._sync_attempts.clear()
 
-    @Slot(list)
-    def setHiddenArtists(self, names: list) -> None:
-        """The artists the user hid from the Overview and Insights (names; matched ignoring case).
-        Stored plays are unchanged; only what the screens count."""
-        hidden = tuple(str(n) for n in names)
-        if hidden != self.hidden_artists:
-            self.hidden_artists = hidden
+    @Slot(list, list)
+    def setHidden(self, artists: list, tracks: list) -> None:
+        """The artists (names) and tracks ({"artist", "track"}) the user hid from the Overview and
+        Insights, matched ignoring case. Stored plays are unchanged; only what the screens count."""
+        names = tuple(str(n) for n in artists)
+        pairs = tuple((str(t.get("artist", "")), str(t.get("track", ""))) for t in tracks)
+        if (names, pairs) != (self.hidden_artists, self.hidden_tracks):
+            self.hidden_artists, self.hidden_tracks = names, pairs
             self.plays.clear()
             self.hiddenChanged.emit()
+
+    @Slot()
+    def backup(self) -> None:
+        """Copy the database to ``<its folder>/backups/`` (desktop/backup.py); never overwrites."""
+        try:
+            path = backup.backup(self.settings.database_url)
+        except Exception as exc:  # noqa: BLE001 - shown in the window
+            log.warning("backup failed", exc_info=True)
+            self.backupFinished.emit("", f"{type(exc).__name__}: {exc}")
+            return
+        log.info("database backed up to %s", path)
+        self.backupFinished.emit(str(path), "")
+
+    def _milestones(self, session: Session, profiles: list[dict]) -> list[model.Notification]:
+        try:
+            found = self.milestones.check(session, profiles, overview.local_tz())
+        except Exception:  # noqa: BLE001 - a note is never worth a failed poll
+            log.warning("milestone check failed", exc_info=True)
+            return []
+        return [model.Notification("milestone", title, body) for title, body in found]
+
+    def hidden(self) -> dict:
+        """Keyword arguments for overview.overview() and insights.insights()."""
+        return {"hidden": self.hidden_artists, "hidden_tracks": self.hidden_tracks}
 
     def _set_overrides(self, overrides: dict) -> None:
         self.overrides = scraping.sanitize(overrides, self.settings)
@@ -337,12 +376,14 @@ class BackendWorker(QObject):
             # when the runs change.
             if runs != self._runs:
                 profiles = model.users(s)
+                milestone_notes = self._milestones(s, profiles)
                 self._totals = {u["username"]: u["total_scrobbles"] for u in profiles}
                 self._user_rows = profiles
                 users = [u["username"] for u in profiles]
                 profile_rows = [profile_row(u) for u in profiles]
             else:
                 users, profile_rows = self._users, self._profiles
+                milestone_notes = []
         prev, self._prev = self._prev, snap
         total = self._totals.get(snap.run["username"]) if snap.run else None
         pace, summary = self.meter.update(snap, time.monotonic(), total)
@@ -350,7 +391,7 @@ class BackendWorker(QObject):
                                         self._retries(summary) if summary else 0)
         if self._quitting:              # the app is closing: no "stopped" note for the run it stops
             notes = [n for n in notes if n.kind != "stopped"]
-        notes = self._automate(prev, snap, notes)
+        notes = self._automate(prev, snap, notes) + milestone_notes
         if events:
             self._last_event_id = events[-1]["id"]
         elif reset:
@@ -502,7 +543,7 @@ class OverviewWorker(QObject):
         try:
             with self.backend.session_factory() as s:
                 data = overview.overview(s, profile, range_key, bucket, tz=tz, plays_cache=self.backend.plays,
-                                         hidden=self.backend.hidden_artists)
+                                         **self.backend.hidden())
         except Exception as exc:  # noqa: BLE001 - shown on the page; the next selection tries again
             log.exception("overview query failed")
             self._base_key = None
@@ -590,7 +631,7 @@ class InsightsWorker(QObject):
         try:
             with self.backend.session_factory() as s:
                 data = insights.insights(s, profile, range_key, tz=tz, plays_cache=self.backend.plays,
-                                         hidden=self.backend.hidden_artists)
+                                         **self.backend.hidden())
         except Exception as exc:  # noqa: BLE001 - shown on the page; the next selection tries again
             log.exception("insights query failed")
             self.resultReady.emit({"request": list(request), "error": f"{type(exc).__name__}: {exc}"})
@@ -607,6 +648,58 @@ class InsightsWorker(QObject):
         while len(self._results) > INSIGHTS_CACHE:
             del self._results[next(iter(self._results))]
         self.resultReady.emit(insights_result(data, request, self.cache))
+
+
+class ExploreWorker(QObject):
+    """Search, the artist page and the year comparison, on the backend thread (a child of the
+    :class:`BackendWorker`, like the screens' workers). Each request is answered once, with its
+    request echoed so the bridge can drop answers it no longer waits for."""
+
+    resultReady = Signal(str, dict)     # kind: "search" | "artist" | "compare"; {"request", ...} or {"request", "error"}
+
+    def __init__(self, backend: BackendWorker, cache: images.ImageCache | None = None, tz: tzinfo | None = None,
+                 now: Callable[[], datetime] | None = None) -> None:
+        super().__init__(backend)
+        self.backend = backend
+        self.cache = cache
+        self.tz = tz
+        self.now = now
+        self.computations = 0
+
+    @Slot(str, str)
+    def search(self, profile: str, text: str) -> None:
+        self._answer("search", [profile, text],
+                     lambda s, tz: explore.search(s, profile, text, **self.backend.hidden()))
+
+    @Slot(str, str)
+    def artist(self, profile: str, name: str) -> None:
+        def run(s, tz):
+            data = explore.artist_page(s, profile, name, tz=tz, now=self.now() if self.now else None)
+            if data is None:
+                return {"error": f"no stored plays by {name}"}
+            first = data["candidates"][:1]
+            path = self.cache.lookup(first[0]) if self.cache is not None and first else None
+            return dict(data, image=QUrl.fromLocalFile(str(path)).toString() if path else "")
+        self._answer("artist", [profile, name], run)
+
+    @Slot(str, int, int)
+    def compare(self, profile: str, year_a: int, year_b: int) -> None:
+        self._answer("compare", [profile, year_a, year_b],
+                     lambda s, tz: explore.compare_years(s, profile, year_a, year_b, tz=tz, **self.backend.hidden())
+                     or {"error": f"no stored data for {profile}"})
+
+    def _answer(self, kind: str, request: list, run) -> None:
+        if self.backend.session_factory is None:
+            self.resultReady.emit(kind, {"request": request, "error": "the database isn't open yet"})
+            return
+        try:
+            with self.backend.session_factory() as s:
+                data = run(s, self.tz or overview.local_tz())
+        except Exception as exc:  # noqa: BLE001 - shown in the dialog; the next request tries again
+            log.exception("%s failed", kind)
+            data = {"error": f"{type(exc).__name__}: {exc}"}
+        self.computations += 1
+        self.resultReady.emit(kind, dict(data, request=request))
 
 
 def _close_quietly(fetcher: Fetcher) -> None:
@@ -681,9 +774,9 @@ class ImagePrefetcher(QObject):
         tz = self.tz or overview.local_tz()
         shared = plays.PlaysCache(size=1)       # one load for both screens; not the screens' own cache
         with self.backend.session_factory() as s:
-            hidden = self.backend.hidden_artists
-            ov = overview.overview(s, profile, range_key, tz=tz, plays_cache=shared, hidden=hidden)
-            ins = insights.insights(s, profile, range_key, tz=tz, plays_cache=shared, hidden=hidden)
+            hidden = self.backend.hidden()
+            ov = overview.overview(s, profile, range_key, tz=tz, plays_cache=shared, **hidden)
+            ins = insights.insights(s, profile, range_key, tz=tz, plays_cache=shared, **hidden)
         rows = []
         if ov is not None:
             rows += [r["candidates"] for r in ov["artists"] + ov["tracks"]]
@@ -776,6 +869,7 @@ def overview_result(data: dict, request: tuple, cache: images.ImageCache | None 
         "artists": _with_images(data["artists"], cache), "tracks": _with_images(data["tracks"], cache),
         "timeline": data["timeline"], "hours": data["hours"],
         "milestones": _milestones(data.get("milestones")),
+        "onThisDay": data.get("onThisDay") or [],
     }
 
 

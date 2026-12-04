@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
+from datetime import datetime
 
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from PySide6.QtCore import (
     QProcess,
     Property,
     QSettings,
+    QStandardPaths,
     Qt,
     QUrl,
     Signal,
@@ -163,6 +165,8 @@ class Collection(QObject):
     stopRequested = Signal()
     refreshRequested = Signal()
     eventFilterRequested = Signal(str, bool)
+    backupRequested = Signal()                  # to BackendWorker.backup
+    backupChanged = Signal()
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -174,6 +178,7 @@ class Collection(QObject):
         self._added: list[str] = []         # profiles added in the form; stored once a run starts
         self._event_level = "info"          # BackendWorker's DEFAULT_EVENT_FILTER
         self._event_current_run = True
+        self._backup = {"state": "", "path": "", "error": ""}     # state: "" | running | done | failed
 
     @staticmethod
     def create(engine: QJSEngine) -> Collection:
@@ -195,6 +200,21 @@ class Collection(QObject):
         self.stopRequested.connect(worker.stop)
         self.refreshRequested.connect(worker.poll)
         self.eventFilterRequested.connect(worker.setEventFilter)
+        self.backupRequested.connect(worker.backup)
+        worker.backupFinished.connect(self.applyBackup)
+
+    @Slot()
+    def backup(self) -> None:
+        """Copy the database to its backups folder (BackendWorker.backup); one at a time."""
+        if self._backup["state"] != "running":
+            self._backup = {"state": "running", "path": "", "error": ""}
+            self.backupChanged.emit()
+            self.backupRequested.emit()
+
+    @Slot(str, str)
+    def applyBackup(self, path: str, error: str) -> None:
+        self._backup = {"state": "failed" if error else "done", "path": path, "error": error}
+        self.backupChanged.emit()
 
     # ------------------------------------------------------------------ from the worker
 
@@ -311,6 +331,11 @@ class Collection(QObject):
 
     ready = Property(bool, _ready, notify=snapshotChanged)
     lastError = Property(str, _get_last_error, notify=lastErrorChanged)
+    backupState = Property(str, lambda self: self._backup["state"], notify=backupChanged)
+    backupPath = Property(str, lambda self: self._backup["path"], notify=backupChanged)
+    backupError = Property(str, lambda self: self._backup["error"], notify=backupChanged)
+    backupFolderUrl = Property(str, lambda self: QUrl.fromLocalFile(str(Path(self._backup["path"]).parent)).toString()
+                               if self._backup["path"] else "", notify=backupChanged)
     runs = Property(QObject, _get_runs, constant=True)
     events = Property(QObject, _get_events, constant=True)
     profiles = Property("QStringList", _get_profiles, notify=profilesChanged)   # known + added, sorted
@@ -613,6 +638,7 @@ def _result(type_, key: str, default, notify: Signal) -> Property:
 
 
 HIDDEN_KEY = "stats/hiddenArtists"      # QSettings: JSON list of artist names
+HIDDEN_TRACKS_KEY = "stats/hiddenTracks"    # QSettings: JSON list of {"artist", "track"}
 
 
 def load_hidden(store: QSettings) -> list[str]:
@@ -622,6 +648,23 @@ def load_hidden(store: QSettings) -> list[str]:
     except ValueError:
         return []
     return [n for n in names if isinstance(n, str) and n.strip()] if isinstance(names, list) else []
+
+
+def load_hidden_tracks(store: QSettings) -> list[dict]:
+    """The stored hidden tracks as {"artist", "track"}; anything unreadable is skipped."""
+    try:
+        rows = json.loads(str(store.value(HIDDEN_TRACKS_KEY, "[]") or "[]"))
+    except ValueError:
+        return []
+    if not isinstance(rows, list):
+        return []
+    return [{"artist": r["artist"], "track": r["track"]} for r in rows
+            if isinstance(r, dict) and isinstance(r.get("artist"), str) and isinstance(r.get("track"), str)
+            and r["artist"].strip() and r["track"].strip()]
+
+
+def _track_key(artist: str, track: str) -> tuple[str, str]:
+    return " ".join(artist.split()).casefold(), " ".join(track.split()).casefold()
 
 
 @QmlElement
@@ -643,11 +686,12 @@ class Overview(QObject):
     selectRequested = Signal(str, str, str)     # profile, range, bucket ("" = by span); to OverviewWorker.select
     imageFinished = Signal(str, str)            # url, file URL ("" = failed); from the download thread
     hiddenChanged = Signal()
-    hiddenRequested = Signal(list)              # the hidden artists; to BackendWorker.setHiddenArtists
+    hiddenRequested = Signal(list, list)        # hidden artists, tracks; to BackendWorker.setHidden
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._hidden: list[str] = []        # artists hidden from both screens' stats (HIDDEN_KEY)
+        self._hidden_tracks: list[dict] = []    # {"artist", "track"} (HIDDEN_TRACKS_KEY)
         self._store: QSettings | None = None
         self._profiles: list[dict] = []
         self._profile = ""
@@ -675,13 +719,14 @@ class Overview(QObject):
         backend.profilesReady.connect(self.setProfiles)
         worker.resultReady.connect(self.applyResult)
         self.selectRequested.connect(worker.select)
-        self.hiddenRequested.connect(backend.setHiddenArtists)
+        self.hiddenRequested.connect(backend.setHidden)
         self._store = store
         if store is not None:
             self._hidden = load_hidden(store)
+            self._hidden_tracks = load_hidden_tracks(store)
             self.hiddenChanged.emit()
-        if self._hidden:
-            self.hiddenRequested.emit(list(self._hidden))
+        if self._hidden or self._hidden_tracks:
+            self.hiddenRequested.emit(list(self._hidden), [dict(t) for t in self._hidden_tracks])
 
     # ------------------------------------------------------------------ hidden artists (from QML)
 
@@ -691,22 +736,40 @@ class Overview(QObject):
         name = " ".join(name.split())
         if not name or name.casefold() in {n.casefold() for n in self._hidden}:
             return False
-        self._set_hidden(sorted([*self._hidden, name], key=str.casefold))
+        self._set_hidden(sorted([*self._hidden, name], key=str.casefold), self._hidden_tracks)
         return True
 
     @Slot(str)
     def unhideArtist(self, name: str) -> None:
-        self._set_hidden([n for n in self._hidden if n.casefold() != name.casefold()])
+        self._set_hidden([n for n in self._hidden if n.casefold() != name.casefold()], self._hidden_tracks)
 
-    def _set_hidden(self, names: list[str]) -> None:
-        if names == self._hidden:
+    @Slot(str, str, result=bool)
+    def hideTrack(self, artist: str, track: str) -> bool:
+        """Hide one track (by its artist and title). False for a blank or already hidden one."""
+        artist, track = " ".join(artist.split()), " ".join(track.split())
+        if not artist or not track or _track_key(artist, track) in {_track_key(**t) for t in self._hidden_tracks}:
+            return False
+        tracks = sorted([*self._hidden_tracks, {"artist": artist, "track": track}],
+                        key=lambda t: (t["track"].casefold(), t["artist"].casefold()))
+        self._set_hidden(self._hidden, tracks)
+        return True
+
+    @Slot(str, str)
+    def unhideTrack(self, artist: str, track: str) -> None:
+        key = _track_key(artist, track)
+        self._set_hidden(self._hidden, [t for t in self._hidden_tracks if _track_key(**t) != key])
+
+    def _set_hidden(self, names: list[str], tracks: list[dict] | None = None) -> None:
+        tracks = self._hidden_tracks if tracks is None else tracks
+        if names == self._hidden and tracks == self._hidden_tracks:
             return
-        self._hidden = names
+        self._hidden, self._hidden_tracks = names, tracks
         if self._store is not None:
             self._store.setValue(HIDDEN_KEY, json.dumps(names))
+            self._store.setValue(HIDDEN_TRACKS_KEY, json.dumps(tracks))
             self._store.sync()
         self.hiddenChanged.emit()
-        self.hiddenRequested.emit(list(names))
+        self.hiddenRequested.emit(list(names), [dict(t) for t in tracks])
         if self._requested is not None:     # the worker computes the shown selection again
             self._loading = True
             self.resultChanged.emit()
@@ -843,6 +906,8 @@ class Overview(QObject):
     years = Property("QVariantList", lambda self: list(self._profile_meta().get("years", [])),
                      notify=profilesChanged)   # the profile's years with plays, newest first (year ranges)
     hiddenArtists = Property("QStringList", lambda self: list(self._hidden), notify=hiddenChanged)
+    hiddenTracks = Property("QVariantList", lambda self: [dict(t) for t in self._hidden_tracks],
+                            notify=hiddenChanged)        # [{artist, track}]
     profile = Property(str, _get_profile, notify=selectionChanged)
     range = Property(str, _get_range, notify=selectionChanged)     # a RANGES entry or "y<year>"
     bucket = Property(str, _get_bucket, notify=selectionChanged)   # a BUCKETS entry
@@ -866,6 +931,7 @@ class Overview(QObject):
     heroTrackPlays = _result(int, "heroTrackPlays", 0, resultChanged)
     timeline = _result("QVariantList", "timeline", [], resultChanged)    # [{t: epoch ms of the bucket start, count}]
     hours = _result("QVariantList", "hours", [], resultChanged)          # 24 counts, local time
+    onThisDay = _result("QVariantList", "onThisDay", [], resultChanged)   # [{primary, secondary, value, year, ...}]
     milestones = _result("QVariantMap", "milestones", {}, resultChanged)  # all-time highlights ("all" range); {} = none
 
 
@@ -974,6 +1040,25 @@ class Insights(QObject):
             self._request_images()
             self._request()
 
+    @Slot(result=str)
+    def picturePath(self) -> str:
+        """Where "Save as picture" writes: ``<Pictures>/Last.fm Scrape/<profile>-<range>-<time>.png``
+        (the folder is created; "" if it can't be)."""
+        ov = self._overview
+        base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation) or str(Path.home())
+        folder = Path(base) / "Last.fm Scrape"
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            log.warning("can't create %s", folder, exc_info=True)
+            return ""
+        name = f"{ov.profile if ov else 'insights'}-{ov.range if ov else ''}-{datetime.now():%Y%m%d-%H%M%S}.png"
+        return str(folder / "".join(c if c.isalnum() or c in "-_." else "_" for c in name))
+
+    @Slot(str, result=str)
+    def fileUrl(self, path: str) -> str:
+        return QUrl.fromLocalFile(path).toString()
+
     @Slot()
     def _request(self) -> None:
         ov = self._overview
@@ -1007,3 +1092,138 @@ class Insights(QObject):
     discovery = _section("discovery", resultChanged)    # {points: [{t, artists, new}], newTotal, peak}
     sessions = _section("sessions", resultChanged)      # {count, median, longest, axisStart, axisEnd}
     stories = _section("stories", resultChanged)        # stories.stories(): eras, obsessions, ... as rows
+
+
+@QmlElement
+@QmlSingleton
+class Explore(QObject):
+    """Search, the artist page and the year comparison for QML, for the Overview's profile.
+
+    Requests go to ``ExploreWorker`` (queued); an answer for anything but the latest request of its
+    kind is dropped. ``openArtist`` asks the window to show the artist page (:attr:`artistOpened`);
+    ``showMenu`` asks it for the artist/track menu (:attr:`menuRequested`), so every list shares one."""
+
+    instance: Explore | None = None
+
+    searchChanged = Signal()
+    artistChanged = Signal()
+    compareChanged = Signal()
+    artistOpened = Signal()
+    menuRequested = Signal(str, str)            # artist, track ("" = an artist row)
+    searchRequested = Signal(str, str)          # profile, text; to ExploreWorker.search
+    artistRequested = Signal(str, str)          # profile, name; to ExploreWorker.artist
+    compareRequested = Signal(str, int, int)    # profile, year, year; to ExploreWorker.compare
+    imageFinished = Signal(str, str)            # url, file URL ("" = failed); from the download thread
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._overview: Overview | None = None
+        self._pending: dict[str, list | None] = {"search": None, "artist": None, "compare": None}
+        self._data: dict[str, dict] = {"search": {}, "artist": {}, "compare": {}}
+        self._candidates: list[str] = []        # the artist image's untried candidates
+        self._artist_image = ""
+        self.request_image = lambda url: None   # the app sets the downloader's request
+        self.imageFinished.connect(self._image_finished, Qt.ConnectionType.QueuedConnection)
+
+    @staticmethod
+    def create(engine: QJSEngine) -> Explore:
+        if Explore.instance is None:
+            Explore.instance = Explore()
+        QJSEngine.setObjectOwnership(Explore.instance, QJSEngine.ObjectOwnership.CppOwnership)
+        return Explore.instance
+
+    def follow(self, overview: Overview) -> None:
+        self._overview = overview
+
+    def attach(self, worker: QObject, overview: Overview) -> None:
+        """Wire to an ExploreWorker (on the backend thread: queued) and use ``overview``'s profile."""
+        worker.resultReady.connect(self.applyResult)
+        self.searchRequested.connect(worker.search)
+        self.artistRequested.connect(worker.artist)
+        self.compareRequested.connect(worker.compare)
+        self.follow(overview)
+
+    def deliver_image(self, url: str, path: Path | None) -> None:
+        """The downloader's result callback (any thread)."""
+        self.imageFinished.emit(url, QUrl.fromLocalFile(str(path)).toString() if path else "")
+
+    def _profile(self) -> str:
+        return self._overview.profile if self._overview is not None else ""
+
+    # ------------------------------------------------------------------ from QML
+
+    @Slot(str)
+    def search(self, text: str) -> None:
+        text = text.strip()
+        if not text or not self._profile():
+            self._pending["search"] = None
+            self._data["search"] = {}
+            self.searchChanged.emit()
+            return
+        self._pending["search"] = [self._profile(), text]
+        self.searchChanged.emit()
+        self.searchRequested.emit(self._profile(), text)
+
+    @Slot(str)
+    def openArtist(self, name: str) -> None:
+        if not name or not self._profile():
+            return
+        self._pending["artist"] = [self._profile(), name]
+        self._data["artist"] = {}
+        self._candidates, self._artist_image = [], ""
+        self.artistChanged.emit()
+        self.artistOpened.emit()
+        self.artistRequested.emit(self._profile(), name)
+
+    @Slot(int, int)
+    def compareYears(self, year_a: int, year_b: int) -> None:
+        if not self._profile():
+            return
+        self._pending["compare"] = [self._profile(), year_a, year_b]
+        self.compareChanged.emit()
+        self.compareRequested.emit(self._profile(), year_a, year_b)
+
+    @Slot(str, str)
+    def showMenu(self, artist: str, track: str) -> None:
+        if artist:
+            self.menuRequested.emit(artist, track)
+
+    # ------------------------------------------------------------------ from the worker
+
+    @Slot(str, dict)
+    def applyResult(self, kind: str, result: dict) -> None:
+        if kind not in self._pending or list(result.get("request") or []) != self._pending[kind]:
+            return                              # an older request's
+        self._pending[kind] = None
+        self._data[kind] = dict(result)
+        if kind == "artist":
+            self._artist_image = result.get("image", "")
+            self._candidates = [] if self._artist_image else list(result.get("candidates") or [])
+            self._next_image()
+        {"search": self.searchChanged, "artist": self.artistChanged, "compare": self.compareChanged}[kind].emit()
+
+    def _next_image(self) -> None:
+        if self._candidates:
+            self.request_image(self._candidates[0])
+
+    @Slot(str, str)
+    def _image_finished(self, url: str, file_url: str) -> None:
+        if not self._candidates or url != self._candidates[0]:
+            return
+        if file_url:
+            self._candidates, self._artist_image = [], file_url
+            self.artistChanged.emit()
+        else:
+            self._candidates.pop(0)
+            self._next_image()
+
+    # ------------------------------------------------------------------ properties
+
+    searching = Property(bool, lambda self: self._pending["search"] is not None, notify=searchChanged)
+    results = Property("QVariantMap", lambda self: self._data["search"], notify=searchChanged)
+    artistLoading = Property(bool, lambda self: self._pending["artist"] is not None, notify=artistChanged)
+    artist = Property("QVariantMap", lambda self: self._data["artist"], notify=artistChanged)
+    artistImage = Property(str, lambda self: self._artist_image, notify=artistChanged)
+    comparing = Property(bool, lambda self: self._pending["compare"] is not None, notify=compareChanged)
+    comparison = Property("QVariantMap", lambda self: self._data["compare"], notify=compareChanged)
+

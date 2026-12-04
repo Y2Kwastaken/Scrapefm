@@ -60,7 +60,8 @@ EMPTY = {
     "calendar": {"mode": "month", "cells": [], "edges": [2, 3, 4, 5], "max": 0},
     "discovery": {"points": [], "newTotal": 0, "peak": None},
     "sessions": {"count": 0, "median": 0, "longest": [], "axisStart": 0, "axisEnd": 24},
-    "stories": {"eras": [], "obsessions": [], "slowBurners": [], "hooks": [], "habits": [], "albumDepth": []},
+    "stories": {"eras": [], "obsessions": [], "slowBurners": [], "hooks": [], "habits": [], "albumDepth": [],
+                "forgotten": []},
 }
 
 # --------------------------------------------------------------------------- small pure helpers
@@ -160,15 +161,16 @@ def sessions_of(ts, gap: int = SESSION_GAP_S) -> list[tuple[int, int]]:
 # --------------------------------------------------------------------------- the screen's data
 
 def insights(session: Session, username: str, range_key: str, *, tz: tzinfo, now: datetime | None = None,
-             plays_cache: plays.PlaysCache | None = None, hidden: Collection[str] = ()) -> dict | None:
+             plays_cache: plays.PlaysCache | None = None, hidden: Collection[str] = (),
+             hidden_tracks: Collection[tuple[str, str]] = ()) -> dict | None:
     """Everything the Insights screen shows for one profile and range, or None for an unknown profile.
-    Artists named in ``hidden`` are left out (see :func:`overview.overview`)."""
+    Artists in ``hidden`` and tracks in ``hidden_tracks`` are left out (see :func:`overview.overview`)."""
     user = session.scalar(select(User).where(User.username_key == username.lower()))
     if user is None:
         return None
     rng = overview.date_range(range_key, tz, now)
     stored = session.scalar(select(func.count()).select_from(Scrobble).where(Scrobble.user_id == user.id)) or 0
-    lp = plays.plays_for(session, user, rng, tz, stored, plays_cache, plays.hidden_ids(session, hidden))
+    lp = plays.plays_for(session, user, rng, tz, stored, plays_cache, plays.hidden_ids(session, hidden, hidden_tracks))
     n = len(lp)
 
     if rng.start is not None:

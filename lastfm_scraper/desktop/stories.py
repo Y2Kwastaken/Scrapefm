@@ -21,6 +21,10 @@ from lastfm_scraper.desktop.plays import DAY_S, LocalPlays, weekday
 ERA_MIN_SHARE = 0.10        # a month belongs to its top artist's era at this share of its plays ...
 ERA_MIN_MONTHS = 2          # ... and an era is at least this many months in a row
 ERA_MAX = 8                 # the strongest eras (by plays), shown in time order
+ERA_SLIP_TOP = 3            # an era survives one month where its artist slips to 2nd or 3rd ...
+ERA_SLIP_SHARE = 0.05       # ... with at least this share, when it leads again the month after
+FORGOTTEN_MIN_PLAYS = 100   # forgotten favourites: artists with this many plays ...
+FORGOTTEN_DAYS = 365        # ... and none in this many days before the newest stored play
 STORY_MIN_DAYS = 120        # eras and slow burners need a range at least this long
 TRACK_MIN_PLAYS = 15        # obsessions and slow burners: tracks with at least this many plays
 BURST_DAYS = 14             # an obsession: most plays inside this many days ...
@@ -42,7 +46,8 @@ AlbumArtist = aliased(Artist)
 def stories(session: Session, lp: LocalPlays, range_key: str) -> dict:
     """Every story for ``lp`` (the range's plays); ``range_key`` "all" adds discovery speed and
     habits by year (they need the whole history)."""
-    out = {"eras": [], "obsessions": [], "slowBurners": [], "hooks": [], "habits": [], "albumDepth": []}
+    out = {"eras": [], "obsessions": [], "slowBurners": [], "hooks": [], "habits": [], "albumDepth": [],
+           "forgotten": []}
     if not len(lp):
         return out
     days = lp.days
@@ -72,6 +77,7 @@ def stories(session: Session, lp: LocalPlays, range_key: str) -> dict:
     if range_key == "all":
         out["hooks"] = _hooks(lp, days, names)
         out["habits"] = _habits(lp, days)
+        out["forgotten"] = _forgotten(lp, days, names)
     out["albumDepth"] = _album_depth(session, lp, names)
     return out
 
@@ -82,20 +88,26 @@ def _eras(lp: LocalPlays, months: list[int], names: _Names) -> list[dict]:
     per_month: dict[int, Counter] = defaultdict(Counter)
     for m, a in zip(months, lp.artist):
         per_month[m][a] += 1
+    leader: dict[int, int] = {}                 # month -> its top artist, at ERA_MIN_SHARE or more
+    for m, counts in per_month.items():
+        top, n = min(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        if n >= ERA_MIN_SHARE * sum(counts.values()):
+            leader[m] = top
     runs: list[dict] = []
     for m in range(min(per_month), max(per_month) + 1):
-        counts = per_month.get(m)
-        top, share = None, 0.0
-        if counts:
-            top, n = min(counts.items(), key=lambda kv: (-kv[1], kv[0]))
-            share = n / sum(counts.values())
-        if top is not None and share >= ERA_MIN_SHARE:
-            last = runs[-1] if runs else None
-            if last is not None and last["artist"] == top and last["end"] == m - 1:
-                last["end"], last["plays"] = m, last["plays"] + counts[top]
-                last["total"] += sum(counts.values())
-                continue
-            runs.append({"artist": top, "start": m, "end": m, "plays": counts[top], "total": sum(counts.values())})
+        counts = per_month.get(m, Counter())
+        total = sum(counts.values())
+        last = runs[-1] if runs and runs[-1]["end"] == m - 1 else None
+        if last is not None and leader.get(m) == last["artist"]:
+            pass                                # the era goes on
+        elif last is not None and leader.get(m + 1) == last["artist"] and _slipped(counts, last["artist"]):
+            pass                                # a dip to 2nd or 3rd, leading again next month
+        elif m in leader:
+            runs.append({"artist": leader[m], "start": m, "end": m, "plays": 0, "total": 0})
+            last = runs[-1]
+        else:
+            continue
+        last["end"], last["plays"], last["total"] = m, last["plays"] + counts[last["artist"]], last["total"] + total
     eras = [r for r in runs if r["end"] - r["start"] + 1 >= ERA_MIN_MONTHS]
     eras = sorted(sorted(eras, key=lambda r: -r["plays"])[:ERA_MAX], key=lambda r: r["start"])
     artist_names = names.artists([r["artist"] for r in eras])
@@ -134,7 +146,8 @@ def _obsessions(lp: LocalPlays, days: list[int], by_track: dict[int, list[int]],
     artist_names = names.artists([track_artist[f[3]] for f in top])
     return [{"primary": track_names.get(t, ""),
              "secondary": f"{artist_names.get(track_artist[t], '')} · {_day_text(start)}",
-             "value": f"{burst} in {BURST_DAYS} days", "plays": n, "burst": burst}
+             "value": f"{burst} in {BURST_DAYS} days", "plays": n, "burst": burst,
+             "artist": artist_names.get(track_artist[t], ""), "track": track_names.get(t, "")}
             for burst, n, start, t in top]
 
 
@@ -154,7 +167,8 @@ def _slow_burners(months: list[int], by_track: dict[int, list[int]], track_artis
     artist_names = names.artists([track_artist[f[4]] for f in top])
     return [{"primary": track_names.get(t, ""),
              "secondary": f"{artist_names.get(track_artist[t], '')} · {_month_span(first, last)}",
-             "value": f"{n_months} months", "plays": n, "months": n_months}
+             "value": f"{n_months} months", "plays": n, "months": n_months,
+             "artist": artist_names.get(track_artist[t], ""), "track": track_names.get(t, "")}
             for n_months, n, first, last, t in top]
 
 
@@ -175,7 +189,8 @@ def _hooks(lp: LocalPlays, days: list[int], names: _Names) -> list[dict]:
     rows = sorted((nth[a] - first[a], first[a], a) for a in top if a in nth)
     artist_names = names.artists([a for _, _, a in rows])
     return [{"primary": artist_names.get(a, ""), "secondary": f"first played {_day_text(start)}",
-             "value": f"{HOOK_PLAYS} plays in {_days_text(n_days + 1)}", "days": n_days + 1}
+             "value": f"{HOOK_PLAYS} plays in {_days_text(n_days + 1)}", "days": n_days + 1,
+             "artist": artist_names.get(a, "")}
             for n_days, start, a in rows]
 
 
@@ -236,11 +251,47 @@ def _album_depth(session: Session, lp: LocalPlays, names: _Names) -> list[dict]:
                      "secondary": f"{info[al].artist if al in info else ''} · most played: "
                                   f"{track_names.get(t, '')} ({share} %)",
                      "value": f"{distinct} {'track' if distinct == 1 else 'tracks'}",
-                     "tracks": distinct, "topShare": share, "plays": counts[al]})
+                     "tracks": distinct, "topShare": share, "plays": counts[al],
+                     "artist": info[al].artist if al in info else ""})
+    return rows
+
+
+def _forgotten(lp: LocalPlays, days: list[int], names: _Names) -> list[dict]:
+    """Artists played a lot once but not for :data:`FORGOTTEN_DAYS` before the newest play."""
+    counts: Counter = Counter()
+    last: dict[int, int] = {}
+    per_year: dict[int, Counter] = defaultdict(Counter)
+    year_of_day: dict[int, int] = {}
+    for a, d in zip(lp.artist, days):
+        counts[a] += 1
+        last[a] = d
+        y = year_of_day.get(d)
+        if y is None:
+            y = year_of_day[d] = plays.day_date(d).year
+        per_year[a][y] += 1
+    cutoff = days[-1] - FORGOTTEN_DAYS
+    found = sorted(((n, a) for a, n in counts.items() if n >= FORGOTTEN_MIN_PLAYS and last[a] <= cutoff),
+                   key=lambda f: (-f[0], f[1]))[:ROWS]
+    artist_names = names.artists([a for _, a in found])
+    rows = []
+    for n, a in found:
+        peak = min(per_year[a].items(), key=lambda kv: (-kv[1], kv[0]))[0]
+        rows.append({"primary": artist_names.get(a, ""),
+                     "secondary": f"last played {_day_text(last[a])} · most in {peak}",
+                     "value": f"{n:,} plays", "plays": n, "lastDay": _day_text(last[a]), "peakYear": peak,
+                     "artist": artist_names.get(a, "")})
     return rows
 
 
 # --------------------------------------------------------------------------- helpers
+
+def _slipped(counts: Counter, artist: int) -> bool:
+    """``artist`` is among the month's :data:`ERA_SLIP_TOP` with :data:`ERA_SLIP_SHARE` or more."""
+    n = counts.get(artist, 0)
+    total = sum(counts.values())
+    if not total or n < ERA_SLIP_SHARE * total:
+        return False
+    return sum(1 for c in counts.values() if c > n) < ERA_SLIP_TOP
 
 class _Names:
     def __init__(self, session: Session) -> None:

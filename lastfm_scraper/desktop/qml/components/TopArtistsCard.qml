@@ -33,6 +33,10 @@ Card {
                 required property int plays
                 required property real fraction
                 required property string image
+                NameActions {
+                    artist: row.name
+                    track: ""
+                }
                 spacing: 4
                 Layout.fillWidth: true
 

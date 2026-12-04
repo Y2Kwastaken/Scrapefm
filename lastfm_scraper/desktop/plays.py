@@ -13,8 +13,9 @@ from __future__ import annotations
 from array import array
 from collections import Counter, OrderedDict
 from datetime import date, datetime, timezone, tzinfo
+from typing import NamedTuple
 
-from sqlalchemy import Integer, cast, func, select
+from sqlalchemy import Integer, cast, func, select, tuple_
 from sqlalchemy.orm import Session
 
 from lastfm_scraper.daterange import DateRange
@@ -103,23 +104,44 @@ class LocalPlays:
         return [(midnight(d, self.tz), n) for d, n in sorted(self.day_counts().items())]
 
 
-def hidden_ids(session: Session, names) -> frozenset[int]:
-    """The ids of the stored artists named in ``names`` (the user's "hidden from stats" list),
-    matched like Last.fm matches names (:func:`name_key`: case and spacing ignored)."""
-    keys = {name_key(n) for n in names if n and n.strip()}
-    if not keys:
-        return frozenset()
-    return frozenset(session.scalars(select(Artist.id).where(Artist.name_key.in_(keys))))
+class Hidden(NamedTuple):
+    """Artist and track ids the user hid from the screens' stats (hashable: a cache key)."""
+    artists: frozenset[int] = frozenset()
+    tracks: frozenset[int] = frozenset()
+
+    def __bool__(self) -> bool:
+        return bool(self.artists or self.tracks)
 
 
-def load(session: Session, user: User, rng: DateRange, tz: tzinfo, hidden: frozenset[int] = frozenset()) -> LocalPlays:
-    """The range's plays in local time; ``hidden`` artist ids are left out."""
+NOTHING_HIDDEN = Hidden()
+
+
+def hidden_ids(session: Session, artists=(), tracks=()) -> Hidden:
+    """The ids of the stored artists named in ``artists`` and of the tracks in ``tracks`` ((artist,
+    track) name pairs): the user's "hidden from stats" lists, matched like Last.fm matches names
+    (:func:`name_key`: case and spacing ignored)."""
+    keys = {name_key(n) for n in artists if n and n.strip()}
+    pairs = {(name_key(a), name_key(t)) for a, t in tracks if a and t and a.strip() and t.strip()}
+    artist_ids = (frozenset(session.scalars(select(Artist.id).where(Artist.name_key.in_(keys))))
+                  if keys else frozenset())
+    track_ids: frozenset[int] = frozenset()
+    if pairs:
+        track_ids = frozenset(session.scalars(
+            select(Track.id).join(Artist, Track.artist_id == Artist.id)
+            .where(tuple_(Artist.name_key, Track.name_key).in_(sorted(pairs)))))
+    return Hidden(artist_ids, track_ids)
+
+
+def load(session: Session, user: User, rng: DateRange, tz: tzinfo, hidden: Hidden = NOTHING_HIDDEN) -> LocalPlays:
+    """The range's plays in local time; ``hidden`` artists and tracks are left out."""
     stmt = (select(epoch_seconds(Scrobble.played_at), Track.artist_id, Scrobble.track_id, Scrobble.album_id)
             .join(Track, Scrobble.track_id == Track.id)
             .where(Scrobble.user_id == user.id)
             .order_by(Scrobble.played_at, Scrobble.id))
-    if hidden:
-        stmt = stmt.where(Track.artist_id.not_in(hidden))
+    if hidden.artists:
+        stmt = stmt.where(Track.artist_id.not_in(hidden.artists))
+    if hidden.tracks:
+        stmt = stmt.where(Scrobble.track_id.not_in(hidden.tracks))
     stmt = rng.apply(stmt, Scrobble.played_at)
     out = LocalPlays(tz)
     to_local = LocalTime(tz)
@@ -148,7 +170,7 @@ class PlaysCache:
         self._items: OrderedDict[tuple, LocalPlays] = OrderedDict()
 
     def get(self, session: Session, user: User, rng: DateRange, tz: tzinfo, stored: int,
-            hidden: frozenset[int] = frozenset()) -> LocalPlays:
+            hidden: Hidden = NOTHING_HIDDEN) -> LocalPlays:
         key = (user.id, rng.start, rng.end, stored, _tz_key(tz), hidden)
         if key in self._items:
             self._items.move_to_end(key)
@@ -165,7 +187,7 @@ class PlaysCache:
 
 
 def plays_for(session: Session, user: User, rng: DateRange, tz: tzinfo, stored: int,
-              cache: PlaysCache | None = None, hidden: frozenset[int] = frozenset()) -> LocalPlays:
+              cache: PlaysCache | None = None, hidden: Hidden = NOTHING_HIDDEN) -> LocalPlays:
     if cache is not None:
         return cache.get(session, user, rng, tz, stored, hidden)
     return load(session, user, rng, tz, hidden)

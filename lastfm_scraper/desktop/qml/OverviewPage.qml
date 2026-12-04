@@ -211,6 +211,31 @@ Item {
                 }
             }
 
+            // ---- 2c. on this day in earlier years ("All stored" only)
+            Card {
+                objectName: "onThisDayCard"
+                visible: Overview.range === "all" && Overview.onThisDay.length > 0
+                Layout.fillWidth: true
+                implicitHeight: onThisDayColumn.implicitHeight + 2 * Theme.cardPadding
+                ColumnLayout {
+                    id: onThisDayColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    spacing: Theme.unit + 2
+                    Label {
+                        text: "On this day · " + new Date().toLocaleDateString(Qt.locale(), "d MMMM")
+                        font.bold: true
+                        color: Theme.text
+                    }
+                    StoryList {
+                        prefix: "onThisDay"
+                        rows: Overview.onThisDay
+                        Layout.fillWidth: true
+                    }
+                }
+            }
+
             // ---- 3. timeline
             Card {
                 objectName: "timelineCard"

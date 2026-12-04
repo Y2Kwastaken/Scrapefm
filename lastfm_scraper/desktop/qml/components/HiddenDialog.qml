@@ -4,13 +4,14 @@ import QtQuick.Layouts
 import LastfmScrape
 import ".."
 
-// "Hidden artists…": artists left out of the Overview and Insights (junk scrobbles, podcasts, ...).
+// "Hidden artists…": artists and tracks left out of the Overview and Insights (junk scrobbles,
+// podcasts, skits, ...). Tracks are hidden from a list's right-click menu.
 // Kept in the app's settings; the stored plays and the API are untouched, so showing one again
 // brings everything back. Names match ignoring case.
 Dialog {
     id: dialog
     objectName: "hiddenDialog"
-    title: "Hidden artists"
+    title: "Hidden artists and tracks"
     parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
@@ -31,8 +32,9 @@ Dialog {
         spacing: Theme.unit + 4
 
         Label {
-            text: "Hidden artists are left out of every count, chart and story on the Overview and "
-                  + "Insights. Your stored plays don't change."
+            text: "Hidden artists and tracks are left out of every count, chart and story on the Overview "
+                  + "and Insights. Your stored plays don't change. Right-click an artist or track in a "
+                  + "list to hide it from there."
             color: Theme.dim
             wrapMode: Text.Wrap
             Layout.fillWidth: true
@@ -58,7 +60,7 @@ Dialog {
         }
         Label {
             objectName: "hiddenEmpty"
-            visible: Overview.hiddenArtists.length === 0
+            visible: Overview.hiddenArtists.length === 0 && Overview.hiddenTracks.length === 0
             text: "Nothing hidden."
             color: Theme.dim
         }
@@ -81,6 +83,28 @@ Dialog {
                     objectName: "hiddenShow" + row.index
                     text: "Show again"
                     onClicked: Overview.unhideArtist(row.modelData)
+                }
+            }
+        }
+        Repeater {
+            model: Overview.hiddenTracks
+            RowLayout {
+                id: trackRow
+                required property int index
+                required property var modelData
+                objectName: "hiddenTrackRow" + index
+                spacing: Theme.unit
+                Layout.fillWidth: true
+                Label {
+                    text: trackRow.modelData.track + "  ·  " + trackRow.modelData.artist
+                    color: Theme.text
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
+                }
+                FormButton {
+                    objectName: "hiddenTrackShow" + trackRow.index
+                    text: "Show again"
+                    onClicked: Overview.unhideTrack(trackRow.modelData.artist, trackRow.modelData.track)
                 }
             }
         }

@@ -91,8 +91,12 @@ lastfm-scrape app --install-desktop   # add it to the app list with its icon (--
   album depth, plus, for all stored plays, how fast your top artists hooked you and your habits by
   year. Click a point on the Overview timeline to open that year; the period that hasn't ended is
   dashed.
-* ☰ → Hidden artists… leaves junk or non-music artists (a broken scrobbler's "None", podcasts)
-  out of the Overview and Insights. Your stored plays and the API don't change.
+* Click an artist anywhere for their page; right-click an artist or track to hide it from the
+  stats (☰ → Hidden artists and tracks… lists them). Your stored plays and the API don't change.
+* ☰ → Search… (Ctrl+F), Compare years…, and Back up database (a dated copy in `data/backups/`).
+* The Overview shows what you played on this day in earlier years; Insights adds forgotten
+  favourites and can save the page as a picture. The tray tells you when you pass each 10,000
+  scrobbles or set a new longest streak.
 * It lives in the tray: closing the window keeps the app and any collection running. On GNOME
   the tray needs the AppIndicator extension; without a tray, closing the window quits.
 * The ☰ menu holds the six themes (Graphite, Midnight, OLED Black, Rosewood, Violet, Light) and
