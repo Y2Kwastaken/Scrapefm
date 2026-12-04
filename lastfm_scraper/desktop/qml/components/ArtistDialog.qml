@@ -31,6 +31,7 @@ Dialog {
 
         ColumnLayout {
             width: scroller.availableWidth
+            WheelScroll { flickable: scroller.contentItem }
             spacing: Theme.cardPadding
 
             Label {

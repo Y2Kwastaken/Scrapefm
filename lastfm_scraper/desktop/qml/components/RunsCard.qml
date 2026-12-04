@@ -18,6 +18,7 @@ Card {
         ListView {
             id: runsList
             objectName: "runsList"
+            WheelScroll { flickable: runsList }
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true

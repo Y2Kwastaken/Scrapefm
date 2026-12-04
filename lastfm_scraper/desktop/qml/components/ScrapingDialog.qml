@@ -130,6 +130,7 @@ Dialog {
 
         ColumnLayout {
             width: scroll.availableWidth
+            WheelScroll { flickable: scroll.contentItem }
             spacing: Theme.unit + 2
 
             Label {

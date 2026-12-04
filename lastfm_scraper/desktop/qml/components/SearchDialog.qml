@@ -55,6 +55,7 @@ Dialog {
             clip: true
             ColumnLayout {
                 width: scroller.availableWidth
+                WheelScroll { flickable: scroller.contentItem }
                 spacing: Theme.unit + 4
                 Repeater {
                     model: [["Artists", "artists"], ["Tracks", "tracks"], ["Albums", "albums"]]

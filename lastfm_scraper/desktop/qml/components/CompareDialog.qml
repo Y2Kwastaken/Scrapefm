@@ -108,6 +108,7 @@ Dialog {
             clip: true
             ColumnLayout {
                 width: scroller.availableWidth
+                WheelScroll { flickable: scroller.contentItem }
                 spacing: Theme.cardPadding
                 RowLayout {
                     spacing: 2 * Theme.cardPadding

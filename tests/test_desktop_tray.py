@@ -195,6 +195,8 @@ def test_menu_follows_the_snapshot(qapp):
     tray.setUsers(["alice", "Y2K_Ends"])
     assert [a.text() for a in tray.collect_menu.actions()] == ["alice", "Y2K_Ends"]
     for s, expected in MENU:
+        if s.get("state") == "cooldown":        # 3 h from now, not from import time (the label rounds minutes)
+            s = {**s, "cooldownUntil": time.time() * 1000 + 3 * 3600_000}
         tray.applySnapshot(s)
         assert menu_state(tray) == expected, s
         assert tray.tray.tooltip == f"Last.fm Scrape · {expected['status']}"
