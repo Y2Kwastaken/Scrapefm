@@ -242,6 +242,10 @@ def test_insights_render_every_theme_and_range_with_fallbacks(qapp, insights_win
     assert find(root, "albumDepthValue0").property("text") == stories["albumDepth"][0]["value"]
     for key, card in (("eras", "erasCard"), ("hooks", "hooksCard"), ("habits", "habitsCard")):
         assert find(root, card).property("visible") is bool(stories[key])
+    shown = [find(root, c) for c in ("erasCard", "obsessionsCard", "slowBurnersCard", "albumDepthCard",
+                                       "hooksCard", "habitsCard") if find(root, c).property("visible")]
+    for left, right in zip(shown[::2], shown[1::2]):                  # the grid's rows end level
+        assert left.property("y") == right.property("y") and left.property("height") == right.property("height")
 
     # Missing images: hue fallbacks and monograms.
     art = find(root, "albumArt2")                           # Pablo Honey, not downloaded

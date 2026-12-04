@@ -267,8 +267,8 @@ Item {
                     visible: (Insights.stories.eras || []).length > 0
                     bodyHeight: erasList.implicitHeight
                     Layout.fillWidth: true
+                    Layout.fillHeight: true             // both cards of a row end level
                     Layout.preferredWidth: 1
-                    Layout.alignment: Qt.AlignTop
                     StoryList {
                         id: erasList
                         prefix: "eras"
@@ -284,8 +284,8 @@ Item {
                     visible: (Insights.stories.obsessions || []).length > 0
                     bodyHeight: obsessionsList.implicitHeight
                     Layout.fillWidth: true
+                    Layout.fillHeight: true             // both cards of a row end level
                     Layout.preferredWidth: 1
-                    Layout.alignment: Qt.AlignTop
                     StoryList {
                         id: obsessionsList
                         prefix: "obsessions"
@@ -301,8 +301,8 @@ Item {
                     visible: (Insights.stories.slowBurners || []).length > 0
                     bodyHeight: slowBurnersList.implicitHeight
                     Layout.fillWidth: true
+                    Layout.fillHeight: true             // both cards of a row end level
                     Layout.preferredWidth: 1
-                    Layout.alignment: Qt.AlignTop
                     StoryList {
                         id: slowBurnersList
                         prefix: "slowBurners"
@@ -318,8 +318,8 @@ Item {
                     visible: (Insights.stories.albumDepth || []).length > 0
                     bodyHeight: albumDepthList.implicitHeight
                     Layout.fillWidth: true
+                    Layout.fillHeight: true             // both cards of a row end level
                     Layout.preferredWidth: 1
-                    Layout.alignment: Qt.AlignTop
                     StoryList {
                         id: albumDepthList
                         prefix: "albumDepth"
@@ -335,8 +335,8 @@ Item {
                     visible: (Insights.stories.hooks || []).length > 0
                     bodyHeight: hooksList.implicitHeight
                     Layout.fillWidth: true
+                    Layout.fillHeight: true             // both cards of a row end level
                     Layout.preferredWidth: 1
-                    Layout.alignment: Qt.AlignTop
                     StoryList {
                         id: hooksList
                         prefix: "hooks"
@@ -352,8 +352,8 @@ Item {
                     visible: (Insights.stories.habits || []).length > 0
                     bodyHeight: habitsList.implicitHeight
                     Layout.fillWidth: true
+                    Layout.fillHeight: true             // both cards of a row end level
                     Layout.preferredWidth: 1
-                    Layout.alignment: Qt.AlignTop
                     StoryList {
                         id: habitsList
                         prefix: "habits"
