@@ -20,7 +20,7 @@ def story(lib, key, range_key="all"):
 
 
 def filler(lib, y, mo, n=11):
-    """A month with ``n`` artists, one play each: no artist reaches 10 %."""
+    """A month with ``n`` artists, one play each: no artist reaches 10%."""
     for i in range(n):
         lib.play(f"F{y}{mo}{i}", "f", tokyo(y, mo, 1 + i, 12))
 
@@ -37,7 +37,7 @@ def test_eras_are_runs_of_months_led_by_one_artist(lib):
     rows = story(lib, "eras")
     assert [(r["artist"], r["start"], r["months"], r["share"]) for r in rows] == [
         ("Alpha", "Jan 2025", 3, 67), ("Gamma", "Jul 2025", 2, 100)]
-    assert rows[0]["secondary"] == "Jan – Mar 2025 · 3 months" and rows[0]["value"] == "67 %"
+    assert rows[0]["secondary"] == "Jan – Mar 2025 · 3 months" and rows[0]["value"] == "67%"
     assert story(lib, "eras", "30d") == []                     # too short a range
 
 
@@ -49,7 +49,7 @@ def test_obsessions_need_a_burst_that_has_settled(lib):
     lib.play("Spread", "Even", tokyo(2025, 1, 1, 12), n=20, every=timedelta(days=20))   # never a burst
     rows = story(lib, "obsessions")
     assert [(r["primary"], r["burst"], r["plays"]) for r in rows] == [("Burst", 20, 21)]
-    assert rows[0]["secondary"] == "Dee · 1 Aug 2025" and rows[0]["value"] == "20 in 14 days"
+    assert rows[0]["secondary"] == "Dee · Aug 1, 2025" and rows[0]["value"] == "20 in 14 days"
 
 
 def test_slow_burners_spread_over_a_year(lib):
@@ -63,14 +63,19 @@ def test_slow_burners_spread_over_a_year(lib):
 
 
 def test_hooks_and_habits_need_all_stored(lib):
-    lib.play("Quick", "q", tokyo(2025, 3, 1, 10), n=50, every=timedelta(hours=1))       # 50 plays in 3 days
-    lib.play("Slowly", "s", tokyo(2024, 1, 1, 21), n=50, every=timedelta(days=2))       # 99 days
+    lib.play("Quick", "q", tokyo(2025, 3, 1, 10), n=50, every=timedelta(hours=1))       # 50 plays in 2 days
+    lib.play("Slowly", "s", tokyo(2024, 1, 1, 21), n=50, every=timedelta(days=2))       # never 50 in a month
     lib.play("Few", "f", tokyo(2025, 6, 7, 22), n=10)                                    # never 50
-    rows = story(lib, "hooks")
-    assert [(r["primary"], r["days"]) for r in rows] == [("Quick", 3), ("Slowly", 99)]
-    assert rows[0]["secondary"] == "first played 1 Mar 2025" and rows[0]["value"] == "50 plays in 3 days"
+    lib.play("Late", "single", tokyo(2023, 1, 5, 12))                                    # one song, then ...
+    lib.play("Late", "a", tokyo(2023, 6, 10, 12), album="Big", n=30, every=timedelta(minutes=10))
+    lib.play("Late", "b", tokyo(2023, 6, 10, 17), album="Small", n=20, every=timedelta(minutes=10))
+    rows = story(lib, "hooks")                                                           # in time order
+    assert [(r["primary"], r["value"]) for r in rows] == [("Late", "50 plays in 8 hours"),
+                                                          ("Quick", "50 plays in 2 days")]
+    assert rows[0]["secondary"] == "hooked Jun 10, 2023 by Big · first heard Jan 2023"
+    assert rows[1]["secondary"] == "hooked Mar 1, 2025"                                  # no album, first heard then
     habits = story(lib, "habits")
-    assert [h["year"] for h in habits] == [2025, 2024]
+    assert [h["year"] for h in habits] == [2025, 2024, 2023]
     h24 = habits[1]
     assert (h24["plays"], h24["nightPct"], h24["peakHour"]) == (50, 100, 21)
     assert story(lib, "hooks", "y2025") == [] and story(lib, "habits", "y2025") == []
@@ -82,7 +87,7 @@ def test_album_depth(lib):
     lib.play("Band", "Three", tokyo(2026, 11, 3, 12), album="LP")
     [row] = story(lib, "albumDepth")
     assert (row["primary"], row["tracks"], row["topShare"], row["plays"]) == ("LP", 3, 60, 10)
-    assert row["secondary"] == "Band · most played: One (60 %)" and row["value"] == "3 tracks"
+    assert row["secondary"] == "Band · favorite: One (60% of plays)" and row["value"] == "3 songs played"
 
 
 def test_no_plays_no_stories(lib):
@@ -131,14 +136,14 @@ def test_an_era_survives_one_month_in_second_place(lib):
     assert era["secondary"] == "Jan – May 2025 · 5 months"
 
 
-def test_forgotten_favourites(lib):
+def test_forgotten_favorites(lib):
     lib.play("Old Love", "o", tokyo(2023, 4, 1, 12), n=120, every=timedelta(hours=2))
     lib.play("Small", "s", tokyo(2023, 4, 1, 12), n=20)                 # too few plays
     lib.play("Current", "c", tokyo(2024, 1, 1, 12), n=150, every=timedelta(days=5))     # into 2026
     lib.play("Now", "n", tokyo(2026, 11, 30, 12))
     [row] = story(lib, "forgotten")
     assert (row["artist"], row["plays"], row["peakYear"]) == ("Old Love", 120, 2023)
-    assert row["secondary"] == "last played 11 Apr 2023 · most in 2023" and row["value"] == "120 plays"
+    assert row["secondary"] == "last played Apr 11, 2023 · most in 2023" and row["value"] == "120 plays"
     assert story(lib, "forgotten", "y2023") == []                      # all stored only
 
 

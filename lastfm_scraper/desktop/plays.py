@@ -3,7 +3,7 @@
 The Overview (timeline, listening clock) and the Insights screen (sessions, punch card, calendar,
 streams, discovery, on repeat) all need every play in the range bucketed in the machine's timezone.
 :func:`load` reads them in one query, ordered by time, as compact integer arrays, and converts
-each instant to local wall-clock seconds with a memoised UTC offset (one ``utcoffset`` call per
+each instant to local wall-clock seconds with a memoized UTC offset (one ``utcoffset`` call per
 15-minute block: zone transitions fall on quarter hours). :class:`PlaysCache` keeps the last
 few loads, so the two screens share one read for the same selection.
 """
@@ -33,7 +33,7 @@ def epoch_seconds(column):
 
 
 class LocalTime:
-    """UTC epoch seconds -> local wall-clock seconds ("as if UTC") in ``tz``, memoised per block."""
+    """UTC epoch seconds -> local wall-clock seconds ("as if UTC") in ``tz``, memoized per block."""
 
     def __init__(self, tz: tzinfo) -> None:
         self.tz = tz

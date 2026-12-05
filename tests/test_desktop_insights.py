@@ -175,7 +175,7 @@ def test_punch_card_and_month_grid_are_in_local_time(lib):
 
 
 def test_year_view_covers_the_last_365_days_in_53_weeks(lib):
-    lib.play("A", "a", tokyo(2025, 12, 3, 9))               # the range's first day (12m: 3 Dec 2025 .. 2 Dec 2026)
+    lib.play("A", "a", tokyo(2025, 12, 3, 9))               # the range's first day (12m: Dec 3, 2025 .. Dec 2, 2026)
     lib.play("A", "a", tokyo(2026, 12, 2, 9), n=2)
     lib.play("A", "a", tokyo(2024, 6, 1, 9), n=4)           # outside the range
     cal = lib.insights("12m")["calendar"]
@@ -266,8 +266,8 @@ def test_album_wall_is_the_top_eleven_albums_with_their_covers(lib):
 # --------------------------------------------------------------------------- recap
 
 @pytest.mark.parametrize("night, morning, top, expected", [
-    (10, 0, 0, ("night", "A month of late nights")),               # exactly 50 %
-    (9, 8, 0, ("morning", "Early starts")),                         # 9 = 45 % night; 8 = 40 % morning
+    (10, 0, 0, ("night", "A month of late nights")),               # exactly 50%
+    (9, 8, 0, ("morning", "Early starts")),                         # 9 = 45% night; 8 = 40% morning
     (9, 7, 3, ("artist", "The Hives month")),                       # 3 = 15 %
     (9, 7, 2, ("general", "Your month in music")),
 ])
@@ -312,7 +312,7 @@ def test_recap_sentence_and_stats_come_from_the_data(lib):
     assert (r["nightPlays"], r["morningPlays"]) == (11, 1)
     assert (r["busiestDay"], r["busiestHour"], r["busiestPlays"]) == (1, 22, 4)
     assert (r["rule"], r["headline"]) == ("night", "A month of late nights")
-    assert r["sentence"] == "55 % of plays happen between 20:00 and 04:00; the busiest hour is Tuesday 22:00."
+    assert r["sentence"] == "55% of plays happen between 20:00 and 04:00; the busiest hour is Tuesday 22:00."
     assert (r["spanStart"], r["spanEnd"]) == (ms(date(2026, 11, 3)), ms(date(2026, 12, 2)))
     assert r["topArtist"] == "Radiohead" and r["topArtistPlays"] == 7
 

@@ -142,7 +142,7 @@ Item {
             Label {
                 objectName: "heroPlays"
                 text: hero.number(hero.plays) + (hero.plays === 1 ? " play" : " plays") + " · "
-                      + hero.share.toLocaleString(Qt.locale(), "f", 1) + " % of scrobbles"
+                      + hero.share.toLocaleString(Qt.locale(), "f", 1) + "% of scrobbles"
                 font.pixelSize: 14
                 color: "#FFFFFF"
                 elide: Text.ElideRight

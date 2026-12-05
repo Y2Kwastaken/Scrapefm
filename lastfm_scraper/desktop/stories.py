@@ -1,5 +1,5 @@
 """Stories in a range's plays for the Insights screen (Qt-free): listening eras, obsessions and slow
-burners, how fast top artists hooked you, habits by year, and album depth.
+burners, when your top artists hooked you, habits by year, and album depth.
 
 Every story is a list of rows ``{"primary", "secondary", "value"}`` (plain text, ready to show) plus
 the numbers behind them for tests. Local time throughout (``LocalPlays``). A story with too little
@@ -23,7 +23,7 @@ ERA_MIN_MONTHS = 2          # ... and an era is at least this many months in a r
 ERA_MAX = 8                 # the strongest eras (by plays), shown in time order
 ERA_SLIP_TOP = 3            # an era survives one month where its artist slips to 2nd or 3rd ...
 ERA_SLIP_SHARE = 0.05       # ... with at least this share, when it leads again the month after
-FORGOTTEN_MIN_PLAYS = 100   # forgotten favourites: artists with this many plays ...
+FORGOTTEN_MIN_PLAYS = 100   # forgotten favorites: artists with this many plays ...
 FORGOTTEN_DAYS = 365        # ... and none in this many days before the newest stored play
 STORY_MIN_DAYS = 120        # eras and slow burners need a range at least this long
 TRACK_MIN_PLAYS = 15        # obsessions and slow burners: tracks with at least this many plays
@@ -33,8 +33,9 @@ AFTER_SHARE = 0.1           # ... and at most this share afterwards ...
 SETTLE_DAYS = 30            # ... over at least this many days after the burst (a recent one may go on)
 SLOW_MIN_MONTHS = 12        # a slow burner: played in at least this many months ...
 SLOW_MAX_MONTH_SHARE = 0.25     # ... never more than this share in one month
-HOOK_TOP = 8                # discovery speed: the top artists ...
-HOOK_PLAYS = 50             # ... days from the first play to this many plays
+HOOK_TOP = 8                # when they hooked you: the top artists' ...
+HOOK_PLAYS = 50             # ... first run of this many plays ...
+HOOK_WINDOW_DAYS = 30       # ... inside this many days
 ALBUM_TOP = 6
 ROWS = 5
 NIGHT_HOURS = frozenset({20, 21, 22, 23, 0, 1, 2, 3})
@@ -44,7 +45,7 @@ AlbumArtist = aliased(Artist)
 
 
 def stories(session: Session, lp: LocalPlays, range_key: str) -> dict:
-    """Every story for ``lp`` (the range's plays); ``range_key`` "all" adds discovery speed and
+    """Every story for ``lp`` (the range's plays); ``range_key`` "all" adds when artists hooked you and
     habits by year (they need the whole history)."""
     out = {"eras": [], "obsessions": [], "slowBurners": [], "hooks": [], "habits": [], "albumDepth": [],
            "forgotten": []}
@@ -117,7 +118,7 @@ def _eras(lp: LocalPlays, months: list[int], names: _Names) -> list[dict]:
         share = round(100 * r["plays"] / r["total"])
         rows.append({"primary": artist_names.get(r["artist"], ""),
                      "secondary": f"{_month_span(r['start'], r['end'])} · {n_months} months",
-                     "value": f"{share} %", "artist": artist_names.get(r["artist"], ""),
+                     "value": f"{share}%", "artist": artist_names.get(r["artist"], ""),
                      "start": _month_text(r["start"]), "months": n_months, "share": share})
     return rows
 
@@ -173,25 +174,44 @@ def _slow_burners(months: list[int], by_track: dict[int, list[int]], track_artis
 
 
 def _hooks(lp: LocalPlays, days: list[int], names: _Names) -> list[dict]:
+    """When each top artist hooked you: the start of their first :data:`HOOK_PLAYS` plays inside
+    :data:`HOOK_WINDOW_DAYS`, the album most of those plays came from, and how long they took.
+    Their first-ever play may be long before (one song in 2020, the album that got you in 2023)."""
     counts = Counter(lp.artist)
     top = [a for a, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:HOOK_TOP]]
     wanted = set(top)
-    first: dict[int, int] = {}
-    nth: dict[int, int] = {}
-    seen: Counter = Counter()
-    for a, d in zip(lp.artist, days):
-        if a not in wanted:
-            continue
-        first.setdefault(a, d)
-        seen[a] += 1
-        if seen[a] == HOOK_PLAYS:
-            nth[a] = d
-    rows = sorted((nth[a] - first[a], first[a], a) for a in top if a in nth)
-    artist_names = names.artists([a for _, _, a in rows])
-    return [{"primary": artist_names.get(a, ""), "secondary": f"first played {_day_text(start)}",
-             "value": f"{HOOK_PLAYS} plays in {_days_text(n_days + 1)}", "days": n_days + 1,
-             "artist": artist_names.get(a, "")}
-            for n_days, start, a in rows]
+    idx: dict[int, list[int]] = defaultdict(list)
+    for i, a in enumerate(lp.artist):
+        if a in wanted:
+            idx[a].append(i)
+    window = HOOK_WINDOW_DAYS * DAY_S
+    found = []
+    for a in top:
+        ii = idx[a]
+        for j in range(HOOK_PLAYS - 1, len(ii)):
+            lo, hi = ii[j - HOOK_PLAYS + 1], ii[j]
+            if lp.ts[hi] - lp.ts[lo] <= window:
+                block = ii[j - HOOK_PLAYS + 1:j + 1]
+                albums = Counter(lp.album[k] for k in block if lp.album[k])
+                album = min(albums.items(), key=lambda kv: (-kv[1], kv[0]))[0] if albums else None
+                found.append((lp.ts[lo], a, days[lo], days[ii[0]], lp.ts[hi] - lp.ts[lo], album))
+                break
+    found.sort()
+    artist_names = names.artists([f[1] for f in found])
+    album_names = names.albums([f[5] for f in found if f[5]])
+    rows = []
+    for _, a, day, first_day, took, album in found:
+        secondary = f"hooked {_day_text(day)}"
+        if album in album_names:
+            secondary += f" by {album_names[album]}"
+        if day - first_day > HOOK_WINDOW_DAYS:
+            dt = plays.day_date(first_day)
+            secondary += f" · first heard {_month_text(dt.year * 12 + dt.month - 1)}"
+        rows.append({"primary": artist_names.get(a, ""), "secondary": secondary,
+                     "value": f"{HOOK_PLAYS} plays in {_duration_text(took)}", "seconds": took,
+                     "hookedDay": _day_text(day), "firstDay": _day_text(first_day),
+                     "album": album_names.get(album, ""), "artist": artist_names.get(a, "")})
+    return rows
 
 
 def _habits(lp: LocalPlays, days: list[int]) -> list[dict]:
@@ -220,7 +240,7 @@ def _habits(lp: LocalPlays, days: list[int]) -> list[dict]:
         per_day = n / len(active[y])
         night_pct, weekend_pct = round(100 * night[y] / n), round(100 * weekend[y] / n)
         rows.append({"primary": str(y),
-                     "secondary": f"{per_day:.0f} a day · {night_pct} % at night · {weekend_pct} % weekends · "
+                     "secondary": f"{per_day:.0f} a day · {night_pct}% at night · {weekend_pct}% weekends · "
                                   f"peak {peak:02d}:00",
                      "value": f"{n:,}", "year": y, "plays": n, "nightPct": night_pct,
                      "weekendPct": weekend_pct, "peakHour": peak})
@@ -248,9 +268,9 @@ def _album_depth(session: Session, lp: LocalPlays, names: _Names) -> list[dict]:
         share = round(100 * n_top / counts[al])
         distinct = len(tracks[al])
         rows.append({"primary": info[al].name if al in info else "",
-                     "secondary": f"{info[al].artist if al in info else ''} · most played: "
-                                  f"{track_names.get(t, '')} ({share} %)",
-                     "value": f"{distinct} {'track' if distinct == 1 else 'tracks'}",
+                     "secondary": f"{info[al].artist if al in info else ''} · favorite: "
+                                  f"{track_names.get(t, '')} ({share}% of plays)",
+                     "value": f"{distinct} {'song' if distinct == 1 else 'songs'} played",
                      "tracks": distinct, "topShare": share, "plays": counts[al],
                      "artist": info[al].artist if al in info else ""})
     return rows
@@ -293,6 +313,7 @@ def _slipped(counts: Counter, artist: int) -> bool:
         return False
     return sum(1 for c in counts.values() if c > n) < ERA_SLIP_TOP
 
+
 class _Names:
     def __init__(self, session: Session) -> None:
         self.session = session
@@ -302,6 +323,9 @@ class _Names:
 
     def tracks(self, ids) -> dict[int, str]:
         return self._lookup(Track, ids)
+
+    def albums(self, ids) -> dict[int, str]:
+        return self._lookup(Album, ids)
 
     def _lookup(self, model, ids) -> dict[int, str]:
         ids = list(dict.fromkeys(ids))
@@ -324,8 +348,12 @@ def _month_span(start: int, end: int) -> str:
 
 def _day_text(d: int) -> str:
     dt: date = plays.day_date(d)
-    return f"{dt.day} {MONTHS[dt.month - 1]} {dt.year}"
+    return f"{MONTHS[dt.month - 1]} {dt.day}, {dt.year}"
 
 
-def _days_text(n: int) -> str:
-    return f"{n} day" if n == 1 else f"{n} days"
+def _duration_text(seconds: int) -> str:
+    """Hours under two days ("10 hours"), whole days after ("3 days")."""
+    hours = max(1, round(seconds / 3600))
+    if hours < 48:
+        return "1 hour" if hours == 1 else f"{hours} hours"
+    return f"{round(seconds / DAY_S)} days"

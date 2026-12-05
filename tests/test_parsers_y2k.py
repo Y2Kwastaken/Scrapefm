@@ -130,7 +130,7 @@ def test_report_quick_facts_and_leaderboards(report):
 
 # --------------------------------------------------------------------------- wrong page type
 
-def test_locked_report_is_recognised(fixture_html):
+def test_locked_report_is_recognized(fixture_html):
     # Monthly/yearly reports need Last.fm Pro; Y2K_Ends's page shows "Report locked" instead.
     with pytest.raises(ReportUnavailable) as exc:
         parse_listening_report(fixture_html(USER, "listening_report_month_locked"))

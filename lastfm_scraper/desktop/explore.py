@@ -122,7 +122,7 @@ def artist_page(session: Session, username: str, name: str, *, tz: tzinfo, now: 
 
     track_names = {r.id: r.name for r in session.execute(select(Track.id, Track.name).where(Track.id.in_(
         [t for t, _ in tracks.most_common(PAGE_TRACKS)])))}
-    top_tracks = [{"primary": track_names.get(t, ""), "secondary": f"{round(100 * c / n)} % of their plays",
+    top_tracks = [{"primary": track_names.get(t, ""), "secondary": f"{round(100 * c / n)}% of their plays",
                    "value": _plays_text(c), "artist": artist.name, "track": track_names.get(t, ""), "plays": c}
                   for t, c in sorted(tracks.items(), key=lambda kv: (-kv[1], track_names.get(kv[0], "")))[:PAGE_TRACKS]]
     top_album_ids = [a for a, _ in sorted(albums.items(), key=lambda kv: (-kv[1], kv[0]))[:PAGE_ALBUMS]]
@@ -175,7 +175,7 @@ def compare_years(session: Session, username: str, year_a: int, year_b: int, *, 
             "year": y, "plays": n, "artists": len(counts[y]), "tracks": len(set(lp.track)),
             "activeDays": active, "perDay": round(n / active, 1) if active else 0.0,
             "nightPct": round(100 * sum(h in NIGHT_HOURS for h in hours) / n) if n else 0,
-            "top": [{"primary": names.get(a, ""), "secondary": f"{round(100 * counts[y][a] / n)} % of the year",
+            "top": [{"primary": names.get(a, ""), "secondary": f"{round(100 * counts[y][a] / n)}% of the year",
                      "value": _plays_text(counts[y][a]), "artist": names.get(a, ""), "plays": counts[y][a]}
                     for a in tops[y]],
         }

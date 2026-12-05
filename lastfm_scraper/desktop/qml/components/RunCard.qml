@@ -148,7 +148,7 @@ Card {
             Label {
                 objectName: "storedPercent"
                 visible: card.totalKnown
-                text: (card.fraction >= 1 ? "100" : (Math.floor(card.fraction * 1000) / 10).toFixed(1)) + " %"
+                text: (card.fraction >= 1 ? "100" : (Math.floor(card.fraction * 1000) / 10).toFixed(1)) + "%"
                 color: Theme.dim
             }
             Item {

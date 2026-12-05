@@ -360,8 +360,8 @@ Item {
                     }
                     ChartCard {
                         objectName: "albumDepthCard"
-                        title: "Album depth"
-                        note: "tracks played from your top albums"
+                        title: "Your top albums, song by song"
+                        note: "how many of their songs you play, and your favorite"
                         visible: (Insights.stories.albumDepth || []).length > 0
                         bodyHeight: albumDepthList.implicitHeight
                         Layout.fillWidth: true
@@ -377,8 +377,8 @@ Item {
                     }
                     ChartCard {
                         objectName: "hooksCard"
-                        title: "How fast they hooked you"
-                        note: "all time"
+                        title: "When they hooked you"
+                        note: "first 50 plays within a month"
                         visible: (Insights.stories.hooks || []).length > 0
                         bodyHeight: hooksList.implicitHeight
                         Layout.fillWidth: true
@@ -394,7 +394,7 @@ Item {
                     }
                     ChartCard {
                         objectName: "forgottenCard"
-                        title: "Forgotten favourites"
+                        title: "Forgotten favorites"
                         note: "100+ plays, none in the last year"
                         visible: (Insights.stories.forgotten || []).length > 0
                         bodyHeight: forgottenList.implicitHeight

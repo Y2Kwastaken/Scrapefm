@@ -6,7 +6,7 @@ import "curves.js" as Curves
 import "format.js" as Fmt
 
 // A silhouette streamgraph: the top artists' plays per bucket stacked around a centre line, each a
-// smooth Catmull-Rom band in Theme.series order with a 1.5 px card-coloured seam. Legend top right,
+// smooth Catmull-Rom band in Theme.series order with a 1.5 px card-colored seam. Legend top right,
 // five date ticks, and a hover line with a tooltip (date, the top-five total, each artist's count).
 Item {
     id: chart

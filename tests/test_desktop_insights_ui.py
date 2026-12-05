@@ -338,7 +338,7 @@ RHI_SMOKE = textwrap.dedent("""
     ins.applyResult({
         "request": ["alice", "all"], "bucket": "day", "albums": albums, "repeats": repeats,
         "recap": {"scrobbles": 3, "artists": 2, "tracks": 2, "sessions": 1, "longestHours": 1.5, "onePlayArtists": 1,
-                  "headline": "A month of late nights", "sentence": "67 % of plays happen between 20:00 and 04:00.",
+                  "headline": "A month of late nights", "sentence": "67% of plays happen between 20:00 and 04:00.",
                   "spanStart": t0, "spanEnd": t0 + 8 * day},
         "streams": {"artists": [{"name": "Ana", "plays": 2}, {"name": "Bo", "plays": 1}],
                     "points": [{"t": t0 + i * day, "counts": [i % 3, i % 2]} for i in range(9)]},

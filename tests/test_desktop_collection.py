@@ -166,10 +166,10 @@ def test_stored_of_total(qapp, window):
     collection.applySnapshot(snap(storedScrobbles=2000, totalScrobbles=187299))
     qapp.processEvents()
     assert numbers(prop(root, "storedLabel", "text")) == "Stored 2000 / 187299 scrobbles"
-    assert prop(root, "storedBar", "visible") is True and prop(root, "storedPercent", "text") == "1.0 %"
+    assert prop(root, "storedBar", "visible") is True and prop(root, "storedPercent", "text") == "1.0%"
     collection.applySnapshot(snap(storedScrobbles=23, totalScrobbles=23))
     qapp.processEvents()
-    assert prop(root, "storedPercent", "text") == "100 %"
+    assert prop(root, "storedPercent", "text") == "100%"
     collection.applySnapshot(snap(storedScrobbles=2000, totalScrobbles=-1))       # total unknown
     qapp.processEvents()
     assert numbers(prop(root, "storedLabel", "text")) == "Stored 2000 scrobbles"

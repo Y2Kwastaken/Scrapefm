@@ -2,7 +2,7 @@ pragma Singleton
 import QtQuick
 import QtCore
 
-// Colours, spacing and fonts. The chosen theme is kept in QSettings
+// Colors, spacing and fonts. The chosen theme is kept in QSettings
 // (~/.config/lastfm-scrape/lastfm-scrape.conf, [appearance] theme), never in .env.
 QtObject {
     id: theme
@@ -61,8 +61,8 @@ QtObject {
     readonly property color scrim: Qt.rgba(0, 0, 0, light ? 0.32 : 0.55)     // behind modal dialogs
     readonly property color accentTint: Qt.rgba(accent.r, accent.g, accent.b, light ? 0.12 : 0.22)
 
-    // Chart colours (Insights). Validated with the dataviz palette validator against every theme's
-    // card colour: the dark themes pass as designed; Light gets a deeper gold (#D28E05 was 2.76:1 on
+    // Chart colors (Insights). Validated with the dataviz palette validator against every theme's
+    // card color: the dark themes pass as designed; Light gets a deeper gold (#D28E05 was 2.76:1 on
     // white) and its own ramp (the dark one's lightest step was 1.46:1 on white), same hues.
     // Categorical, in this order, never cycled: the streamgraph's top five artists.
     readonly property var series: light ? ["#338CED", "#E76624", "#00A888", "#C08405", "#E24D8B"]

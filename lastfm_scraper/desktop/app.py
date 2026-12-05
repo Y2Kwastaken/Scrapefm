@@ -31,7 +31,7 @@ from lastfm_scraper.desktop.worker import (
 
 log = logging.getLogger(__name__)
 
-APP_NAME = integration.APP_ID       # also the QSettings organisation: ~/.config/lastfm-scrape/
+APP_NAME = integration.APP_ID       # also the QSettings organization: ~/.config/lastfm-scrape/
 QML_DIR = Path(__file__).resolve().parent / "qml"
 MAIN_QML = QML_DIR / "Main.qml"
 FORCE_QUIT_MS = 150_000             # quit while collecting: give the run this long to stop after its page
@@ -198,7 +198,7 @@ class DesktopApp(QObject):
         self._shut_down = False
         self._force_timer = QTimer(self)
         self._force_timer.setSingleShot(True)
-        self._force_timer.setTimerType(Qt.TimerType.PreciseTimer)   # a coarse timer may fire up to 5 % early
+        self._force_timer.setTimerType(Qt.TimerType.PreciseTimer)   # a coarse timer may fire up to 5% early
         self._force_timer.timeout.connect(self._force_quit)
 
     def start(self) -> bool:

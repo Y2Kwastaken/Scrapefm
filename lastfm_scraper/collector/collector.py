@@ -92,7 +92,7 @@ class RunContext:
     # -- fetching -----------------------------------------------------------
 
     def fetch(self, page_url: str, parser: Callable[..., Any], /, **parser_kwargs: Any) -> Any:
-        """Fetch one page (honouring stop requests and the page budget) and parse it."""
+        """Fetch one page (honoring stop requests and the page budget) and parse it."""
         self.c.check_stop()
         budget = self.c.settings.max_pages_per_run
         if budget is not None and self.run.pages_fetched >= budget:

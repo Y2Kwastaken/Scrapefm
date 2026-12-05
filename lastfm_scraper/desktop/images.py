@@ -38,7 +38,7 @@ log = logging.getLogger(__name__)
 
 # Last.fm's image CDN: the host in every stored URL, and the name Last.fm also serves images from.
 HOSTS = frozenset({"lastfm-img.freetls.fastly.net", "lastfm.freetls.fastly.net"})
-# Last.fm's blank placeholders: the grey star (artists) and the grey record (albums; 11 stored albums use it).
+# Last.fm's blank placeholders: the gray star (artists) and the gray record (albums; 11 stored albums use it).
 BLANK_HASHES = frozenset({"2a96cbd8b46e442fc41c2b86b821562f", "c6f59c1e5e7240a4c0d427abd71f3dbb"})
 SIZE = "300x300"            # stored URLs are 64s / avatar70s; the hero shows 122 px (244 px on HiDPI)
 EXTENSIONS = (".jpg", ".jpeg", ".png", ".gif", ".webp")

@@ -87,7 +87,7 @@ the existing database with data; the data audit of that database is clean.
 10. **Fixtures contain public profile data** of emc298 and Y2K_Ends (≈ 12 MB of HTML).
     They are sanitized of the scraper's identity, but consider this before pushing the
     repository anywhere public.
-11. **Bot protection.** CAPTCHAs can still appear; collection pauses and honours a 6 h
+11. **Bot protection.** CAPTCHAs can still appear; collection pauses and honors a 6 h
     cooldown, and never solves them.
 12. **Environment.** Tested on Python 3.14 / Fedora 44 / Chromium 158 only. One test
     warning remains (Starlette recommends `httpx2` for its test client; installing it was not

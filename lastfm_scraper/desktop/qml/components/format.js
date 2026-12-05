@@ -26,7 +26,7 @@ function tick(t, bucket) {
         return d.toLocaleDateString(Qt.locale(), "yyyy")
     if (bucket === "month")
         return d.toLocaleDateString(Qt.locale(), "MMM yyyy")
-    return d.toLocaleDateString(Qt.locale(), "d MMM")
+    return d.toLocaleDateString(Qt.locale(), "MMM d")
 }
 
 // Tooltip titles: "Tue 6 Nov 2026", "Week of 2 Nov 2026", "November 2026".
@@ -37,7 +37,7 @@ function bucketTitle(t, bucket) {
     if (bucket === "month")
         return d.toLocaleDateString(Qt.locale(), "MMMM yyyy")
     if (bucket === "week")
-        return "Week of " + d.toLocaleDateString(Qt.locale(), "d MMM yyyy")
+        return "Week of " + d.toLocaleDateString(Qt.locale(), "MMM d, yyyy")
     return d.toLocaleDateString(Qt.locale(), "ddd d MMM yyyy")
 }
 
@@ -48,10 +48,10 @@ function day(t) {
 // "2 Nov – 1 Dec 2026", "17 May 2018 – 1 Dec 2026"
 function span(a, b) {
     var da = new Date(a), db = new Date(b)
-    var last = db.toLocaleDateString(Qt.locale(), "d MMM yyyy")
+    var last = db.toLocaleDateString(Qt.locale(), "MMM d, yyyy")
     if (a === b)
         return last
-    var first = da.toLocaleDateString(Qt.locale(), da.getFullYear() === db.getFullYear() ? "d MMM" : "d MMM yyyy")
+    var first = da.toLocaleDateString(Qt.locale(), da.getFullYear() === db.getFullYear() ? "MMM d" : "MMM d, yyyy")
     return first + " – " + last
 }
 

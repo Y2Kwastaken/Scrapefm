@@ -333,7 +333,7 @@ def test_dialog_validates_saves_and_resets(qapp, desktop):
     qapp.processEvents()
     assert not prop(root, "scrapingSave", "enabled") and prop(root, "scrapingErrors")
     assert prop(root, "scrapingErrors", "text") == "Delay between pages: max must be at least the min"
-    assert prop(root, "field_max_delay", "color") != prop(root, "field_min_delay", "color")    # in the error colour
+    assert prop(root, "field_max_delay", "color") != prop(root, "field_min_delay", "color")    # in the error color
     assert prop(root, "scrapingWarning")                                          # 10 s is faster than 30 s
     find(root, "field_min_delay").setProperty("text", "20")
     find(root, "field_max_delay").setProperty("text", "40")

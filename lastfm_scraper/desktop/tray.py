@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from lastfm_scraper.desktop.bridge import Autostart, Collection
 
-# Badge colours by tray state (Theme.qml's state dots); idle has no badge.
+# Badge colors by tray state (Theme.qml's state dots); idle has no badge.
 BADGES = {"error": "#E01B24", "cooldown": "#E66100", "collecting": "#26A269", "paused": "#E5A50A"}
 IDLE_DOT = "#77767B"
 RING = "#1E1E20"                                # the dark ring around the badge
@@ -139,7 +139,7 @@ def render_icon(badge: str, hollow: bool = False) -> QIcon:
 
 
 def dot_icon(badge: str, hollow: bool = False) -> QIcon:
-    """A plain state dot for the menu's status line (grey when idle)."""
+    """A plain state dot for the menu's status line (gray when idle)."""
     pixmap = QPixmap(16, 16)
     pixmap.fill(Qt.GlobalColor.transparent)
     p = QPainter(pixmap)

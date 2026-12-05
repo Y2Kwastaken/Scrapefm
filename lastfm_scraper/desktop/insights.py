@@ -100,14 +100,14 @@ def headline(range_key: str, *, total: int, night: int, morning: int, artists: i
     when = busiest_text(busiest)
     if night * 100 >= NIGHT_PCT * total:
         return {"rule": "night", "headline": f"A {period} of late nights",
-                "sentence": f"{percent(night, total)} % of plays happen between 20:00 and 04:00; {when}."}
+                "sentence": f"{percent(night, total)}% of plays happen between 20:00 and 04:00; {when}."}
     if morning * 100 >= MORNING_PCT * total:
         return {"rule": "morning", "headline": "Early starts",
-                "sentence": f"{percent(morning, total)} % of plays happen between 05:00 and 12:00; {when}."}
+                "sentence": f"{percent(morning, total)}% of plays happen between 05:00 and 12:00; {when}."}
     if top_name and top_plays * 100 >= ARTIST_PCT * total:
         name = top_name if top_name.lower().startswith("the ") else f"The {top_name}"
         return {"rule": "artist", "headline": f"{name} {period}",
-                "sentence": f"{top_name} accounts for {percent(top_plays, total)} % of plays "
+                "sentence": f"{top_name} accounts for {percent(top_plays, total)}% of plays "
                             f"({top_plays:,} of {total:,}); {when}."}
     year = overview.year_of(range_key)
     return {"rule": "general", "headline": f"Your {year} in music" if year else FALLBACK[range_key],

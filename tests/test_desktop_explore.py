@@ -54,7 +54,7 @@ def test_the_artist_page(lib):
     assert (a["bestYear"], a["bestYearPlays"], a["activeDays"], a["nightPct"]) == (2024, 8, 3, 55)
     assert a["bucket"] == "month" and sum(p["count"] for p in a["timeline"]) == 11 and a["timeline"][-1]["partial"]
     assert [(t["track"], t["plays"]) for t in a["topTracks"]] == [("Paris", 9), ("Kick", 2)]
-    assert a["topTracks"][0]["secondary"] == "82 % of their plays"
+    assert a["topTracks"][0]["secondary"] == "82% of their plays"
     assert [(r["primary"], r["plays"]) for r in a["topAlbums"]] == [("Tetsuo", 9), ("Food", 2)]
 
 

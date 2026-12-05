@@ -88,14 +88,14 @@ lastfm-scrape app --install-desktop   # add it to the app list with its icon (--
   `data/images/` (`LASTFM_IMAGE_CACHE_DIR`): first the ones on screen, then, in the background,
   those of every other range and year. Delete that folder to clear the cache.
 * The Insights screen adds stories for the range: listening eras, obsessions, slow burners and
-  album depth, plus, for all stored plays, how fast your top artists hooked you and your habits by
-  year. Click a point on the Overview timeline to open that year; the period that hasn't ended is
+  your top albums song by song, plus, for all stored plays, when your top artists hooked you (and
+  with which album) and your habits by year. Click a point on the Overview timeline to open that year; the period that hasn't ended is
   dashed.
 * Click an artist anywhere for their page; right-click an artist or track to hide it from the
   stats (☰ → Hidden artists and tracks… lists them). Your stored plays and the API don't change.
 * ☰ → Search… (Ctrl+F), Compare years…, and Back up database (a dated copy in `data/backups/`).
 * The Overview shows what you played on this day in earlier years; Insights adds forgotten
-  favourites and can save the page as a picture. The tray tells you when you pass each 10,000
+  favorites and can save the page as a picture. The tray tells you when you pass each 10,000
   scrobbles or set a new longest streak.
 * It lives in the tray: closing the window keeps the app and any collection running. On GNOME
   the tray needs the AppIndicator extension; without a tray, closing the window quits.
@@ -110,7 +110,7 @@ lastfm-scrape app --install-desktop   # add it to the app list with its icon (--
   resume a CAPTCHA-paused run when its cooldown ends (at most 3 times in a row), and sync new
   scrobbles every N hours while the app runs. Both are off by default.
 * Install/uninstall write or remove `~/.local/share/applications/lastfm-scrape.desktop` and
-  its icon (`$XDG_DATA_HOME` / `$XDG_CONFIG_HOME` are honoured). Re-run `--install-desktop` if the
+  its icon (`$XDG_DATA_HOME` / `$XDG_CONFIG_HOME` are honored). Re-run `--install-desktop` if the
   checkout moves.
 
 ## API
@@ -239,7 +239,7 @@ avatar are replaced (`scripts/sanitize_fixtures.py`) — and a test rejects unsa
 * One collection at a time (SQLite), also across processes: the collecting process holds a lock
   on `data/collector.lock`, and a second `collect` or API start is refused while it runs. The
   API is meant for localhost or behind a TLS proxy.
-* CAPTCHAs can still appear: collection pauses and honours the cooldown, never solves them.
+* CAPTCHAs can still appear: collection pauses and honors the cooldown, never solves them.
 * **Software-rendered WebGL.** The browser renders WebGL on the real GPU (ANGLE over EGL,
   `LASTFM_GPU=true`). Where no usable GPU/EGL exists (VMs, containers, headless servers,
   Xvfb, `LASTFM_GPU=false`) Chrome falls back to SwiftShader, which sites can detect and

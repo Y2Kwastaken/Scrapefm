@@ -7,7 +7,7 @@ import ".."
 import "format.js" as Fmt
 
 // The range in one card: a headline chosen by fixed rules, the sentence with its figures (both from
-// the query), and six numbers. Glow: the accent (darkened) from the top-left into the card colour.
+// the query), and six numbers. Glow: the accent (darkened) from the top-left into the card color.
 Item {
     id: banner
     property var recap: ({})

@@ -6,7 +6,7 @@ import ".."
 
 // A smooth gradient area chart of [{t: epoch ms, count}] (Catmull-Rom through the points, drawn as
 // cubic Béziers), three gridlines, five date ticks, dots on the peak and the last point, and a
-// hover crosshair with a tooltip. Colours: Theme.accent only.
+// hover crosshair with a tooltip. Colors: Theme.accent only.
 Item {
     id: chart
     property var points: []
@@ -77,7 +77,7 @@ Item {
             return d.toLocaleDateString(Qt.locale(), "yyyy")
         if (bucket === "month")
             return d.toLocaleDateString(Qt.locale(), "MMM yyyy")
-        return d.toLocaleDateString(Qt.locale(), "d MMM")
+        return d.toLocaleDateString(Qt.locale(), "MMM d")
     }
     function longLabel(t) {
         var d = new Date(t)
@@ -86,7 +86,7 @@ Item {
         if (bucket === "month")
             return d.toLocaleDateString(Qt.locale(), "MMMM yyyy")
         if (bucket === "week")
-            return "Week of " + d.toLocaleDateString(Qt.locale(), "d MMM yyyy")
+            return "Week of " + d.toLocaleDateString(Qt.locale(), "MMM d, yyyy")
         return d.toLocaleDateString(Qt.locale(), "ddd d MMM yyyy")
     }
     function clampY(y) {

@@ -86,7 +86,7 @@ headless Chrome ──► browser/ ──► collector/fetcher ──► collect
 | `cooldown.py` | Read/write CAPTCHA cooldown file | No Selenium import; used by browser and API |
 | `scraper/parsers/` | Pure functions HTML → dataclasses | No network, no DB; tested on saved pages |
 | `collector/` | Runs: steps, checkpoints, retries, pause/resume, events | `Fetcher` protocol keeps it browser-independent |
-| `ingest/` | Writes parsed data; dedup and name normalisation | |
+| `ingest/` | Writes parsed data; dedup and name normalization | |
 | `db/` | Models, engine (WAL, FKs), migrations, audit | SQLite only |
 | `api/` | FastAPI app, routes, schemas, security | Errors always `{"detail": ...}` |
 | `cli.py` | `lastfm-scrape` fetch, manual-login, db, collect, status, audit, import-html, serve, app | |
@@ -219,6 +219,9 @@ loved_removed, report_unavailable, info.
 * New fixtures: `python scripts/fetch_fixtures.py <user> name=/path ...` (polite, sanitizes).
 * Config: everything in `lastfm_scraper/config.py`, overridable via `LASTFM_*` env / `.env`.
 * No linter is configured in the repo.
+* **American English** in UI text, docs and code: favorite, color, gray, behavior; dates as
+  "Dec 3, 2026" / "Dec 3" (Qt "MMM d, yyyy"), percentages without a space ("17%"). Parsers keep
+  Last.fm's own "3 Dec 2026" format.
 
 ## 8. Definition of done (verification checklist)
 
@@ -272,7 +275,7 @@ Every change an agent hands back should report:
 | Item | Status | Needs |
 |---|---|---|
 | **Desktop app** (replaces the web frontend) | **Approved (Dec 2026)**, design in §12. Svelte web frontend abandoned and removed. Phase 1 done (core seams + `desktop/model.py`); Phase 2a done (`lastfm-scrape app`: shell, six themes, worker thread, status card); Phase 2b done (tray icon + menu, notifications, single instance, close to tray, safe quit, `--hidden`); Phase 3 done (Collection screen: start form, banners, run card, recent runs, filtered event log; Quit in the ☰ menu; browser closed-for-good flag); Phase 4 done (app icon, `app --install-desktop`/`--uninstall-desktop`, "Start at login" in both menus, browser-profile-in-use guard, README section); Phase 5 done (Overview screen: hero, tiles, timeline, listening clock, top 5s; image cache); Phase 6 done (Insights screen). Phase 7 done (Scraping settings dialog: the app's own pacing/cooldown/retry overrides in QSettings, "End cooldown now"). | — (new desktop work = new backlog items) |
-| Y2K_Ends full scrobble history | **Done (3 Dec 2026)**: run 3 completed (4,259 pages, logged in, 2–5 s pacing, no CAPTCHA). 187,313 of 187,313 stored; `audit` all ok; every year 2019–2026 present, year boundaries continuous, only multi-day gaps ≤ 12 days in 2019–2020. One `unparsed` dump (Dec 1) = the logged-out `/login` redirect, now a login pause. At full size the desktop "All stored" Overview takes ≈ 0.8 s and Insights ≈ 0.2 s on the backend thread (≈ 40 MiB): no optimisation needed. | — |
+| Y2K_Ends full scrobble history | **Done (3 Dec 2026)**: run 3 completed (4,259 pages, logged in, 2–5 s pacing, no CAPTCHA). 187,313 of 187,313 stored; `audit` all ok; every year 2019–2026 present, year boundaries continuous, only multi-day gaps ≤ 12 days in 2019–2020. One `unparsed` dump (Dec 1) = the logged-out `/login` redirect, now a login pause. At full size the desktop "All stored" Overview takes ≈ 0.8 s and Insights ≈ 0.2 s on the backend thread (≈ 40 MiB): no optimization needed. | — |
 | Logged-out collection test | **Done (Dec 2026).** Logged out, `/user/<u>/library` (unfiltered) serves 50 rows, but **date-filtered library pages (`?from=…&to=…`) redirect to `/login`**. So full runs (year windows) **need the account**; incremental runs (unfiltered, newest first) would work logged out. Run with a separate profile dir (`LASTFM_PROFILE_DIR=data/chrome-profile-guest LASTFM_AUTO_LOGIN=false`). Y2K_Ends job therefore runs logged in. | Done (Dec 2026): a redirect to `/login` raises `LoginError` → "login needed" pause (logged out), or logs in again once (logged in). |
 | Fix live-run recovery (trap 1) | Done: cross-process `fcntl.flock` collector lock; staged, message in `.git/COMMIT_MSG_collector_lock` | User runs `git commit -F` |
 | Delete `.venv.old-nosqlite` | Done (Dec 2026) | — |
@@ -282,7 +285,7 @@ Every change an agent hands back should report:
 
 * **Split along the package seams**: parsers (fixture-driven), collector (fake-site-driven),
   API (TestClient), browser (live, rare). Frontend work only needs the API contract.
-* **Agents must not run live collections** unless the task is explicitly about live behaviour;
+* **Agents must not run live collections** unless the task is explicitly about live behavior;
   then cap with `--max-pages` and check the cooldown first (`cooldown_state(settings)`).
 * Never run two collections at once, and see trap 1 before touching the real DB from tests.
 * Give agents the rules in §2 verbatim; require the §8 checklist in every report.
@@ -299,7 +302,7 @@ Design review page (private to the user): https://claude.ai/artifact/2SUm8b61fMt
 **Decided by the user:** native desktop app, no website · PySide6 + QML (Qt Quick) · lives in
 the system tray; closing the window keeps the app and any collection running · collection
 controls first, stats later · **dark by default** with six themes kept: Graphite (default),
-Midnight, OLED Black, Rosewood, Violet, Light · stylised hand-made charts · artist images and
+Midnight, OLED Black, Rosewood, Violet, Light · stylized hand-made charts · artist images and
 album covers · an Insights view (chart gallery). All PM recommendations accepted.
 
 **Key choices**
@@ -329,7 +332,7 @@ album covers · an Insights view (chart gallery). All PM recommendations accepte
   status card, recent runs | event log). Preferences in QSettings, not `.env`.
 * Charts: hand-made QML (QtQuick.Shapes): gradient area timeline with crosshair, 24-hour
   listening clock, ranked bars, sparkline; Insights adds artist streamgraph, weekday×hour punch
-  card, calendar heatmap, album wall, discovery bars, longest sessions, on-repeat. Chart colours
+  card, calendar heatmap, album wall, discovery bars, longest sessions, on-repeat. Chart colors
   validated per theme (dataviz validator; Light has its own gold and calendar ramp).
 * Ranges: All stored, last 12 months / 30 / 7 days, and each calendar year with plays (`y2023`,
   local Jan 1 to Jan 1; the years come from the profile's first/last play). A year range gets the
@@ -339,12 +342,15 @@ album covers · an Insights view (chart gallery). All PM recommendations accepte
 * Timeline: a bucket that hasn't ended is `partial` and drawn dashed ("so far" in the tooltip);
   outside a year range a click on a point opens that point's year.
 * Insights stories (`desktop/stories.py`, Qt-free, rows ready to show; ≈ 0.2 s on 187k plays):
-  listening eras (months in a row led by one artist at ≥ 10 %, ≥ 2 months, the 8 strongest),
-  obsessions (≥ 15 plays, ≥ 70 % in 14 days, ≤ 10 % after, and ≥ 30 days settled), slow burners
-  (≥ 15 plays over ≥ 12 months, ≤ 25 % in any month), album depth (tracks played from the top
-  albums, top track share), and for "All stored" only: how fast the top artists reached 50 plays
-  and habits by year. A story without data hides its card. Album depth counts tracks *played*;
-  album tracklists aren't stored.
+  listening eras (months in a row led by one artist at ≥ 10%, ≥ 2 months, the 8 strongest),
+  obsessions (≥ 15 plays, ≥ 70% in 14 days, ≤ 10% after, and ≥ 30 days settled), slow burners
+  (≥ 15 plays over ≥ 12 months, ≤ 25% in any month), "Your top albums, song by song" (album
+  depth: the 6 most played albums, how many different songs were played and the favorite's share),
+  and for "All stored" only: "When they hooked you" (each top-8 artist's first run of 50 plays
+  within 30 days, in time order, with the album most of those plays came from and the month they
+  were first heard if earlier; the first-ever play alone misleads: one song in 2020, the album that
+  got you in 2023) and habits by year. A story without data hides its card. Album depth counts
+  songs *played*; album tracklists aren't stored.
 * Hidden artists and tracks (☰ → "Hidden artists and tracks…", or right-click a row): QSettings
   `stats/hiddenArtists` (JSON names) and `stats/hiddenTracks` (JSON `{artist, track}`), matched by
   `name_key`; resolved to ids by `plays.hidden_ids()` → `plays.Hidden`. Left out of every Overview
@@ -358,8 +364,8 @@ album covers · an Insights view (chart gallery). All PM recommendations accepte
   containing the text, 6 per kind), artist page (rank, share, first/last, best day/year, plays per
   month, top tracks/albums), compare two years (stats, top 5, risers/fallers). Each ≈ 0.1–0.2 s
   on 187k plays; a stale answer is dropped by its echoed request.
-* Eras survive one month where the artist slips to 2nd/3rd (≥ 5 %) if they lead again the month
-  after. Forgotten favourites (all stored): ≥ 100 plays, none in the 365 days before the newest
+* Eras survive one month where the artist slips to 2nd/3rd (≥ 5%) if they lead again the month
+  after. Forgotten favorites (all stored): ≥ 100 plays, none in the 365 days before the newest
   play. On this day (Overview, all stored): today's local date in earlier years, plays and the
   top track.
 * ☰ → Back up database: SQLite online backup from a read-only connection to
@@ -373,7 +379,7 @@ album covers · an Insights view (chart gallery). All PM recommendations accepte
   as the last sync). Theme menu: "Match system" follows the desktop's light/dark preference
   (Light, else Graphite).
 * Images: use stored `artists.image_url` / `albums.image_url` (no schema change; all albums and
-  ~40 % of artists have one). Download each once, from Last.fm's image
+  ~40% of artists have one). Download each once, from Last.fm's image
   server into `data/images/`. Fallback: artist photo → most-played album cover → monogram.
   No extra page scraping for images. **Image cache** (`desktop/images.py`, Qt-free):
   `Settings.image_cache_dir` (default `data/images/`, `LASTFM_IMAGE_CACHE_DIR`); files
@@ -430,7 +436,7 @@ unchanged, no live scraping)
    (square images, no blur/shadow); one test renders on offscreen OpenGL (`QT_QUICK_BACKEND=rhi`).
 6. Insights view. **Done:** Qt-free `desktop/insights.py` + `desktop/plays.py`. `plays.load` reads a
    range's plays once (epoch seconds from SQLite's `strftime('%s')`, local time via a UTC offset
-   memoised per 15-min block) and `PlaysCache` (on `BackendWorker.plays`, last 2 reads, keyed by
+   memoized per 15-min block) and `PlaysCache` (on `BackendWorker.plays`, last 2 reads, keyed by
    profile, bounds, stored count, zone) shares it with the Overview, which now uses it for its days
    and clock instead of `services.timeline/hours` (same results, tested). One Python pass gives the
    recap, streams (top 5 artists, Overview's bucket rule), punch card, calendar (≤ 45 days: month
@@ -439,13 +445,13 @@ unchanged, no live scraping)
    discovery ("new" = the artist's first play in the whole stored history, via SQL `MIN` per
    artist), sessions (a gap > 30 min ends one; exactly 30 stays), on repeat (≥ 5 plays of a track on
    one local day, each track once). Headline rules, first match: no plays → "Nothing played in this
-   range"; night 20–04 ≥ 50 % → "A <week|month|year|stretch> of late nights"; morning 05–12 ≥ 40 % →
-   "Early starts"; top artist ≥ 15 % → "The <artist> <period>"; else "Your <period> in music" ("Your
+   range"; night 20–04 ≥ 50% → "A <week|month|year|stretch> of late nights"; morning 05–12 ≥ 40% →
+   "Early starts"; top artist ≥ 15% → "The <artist> <period>"; else "Your <period> in music" ("Your
    music so far" for All stored); integer arithmetic, % rounded half up. Selection (profile, range)
    is the Overview's (`Insights.follow`), so tabs share it; `InsightsWorker` follows the Overview
    worker's rules and caches results per (profile, range, local date) while the stored count holds.
    Timings on a synthetic 190k DB (All stored): plays read ≈ 0.36 s, Insights ≈ 0.67 s, then
-   Overview ≈ 0.5 s with the shared read (alone ≈ 0.9 s, was 1.6 s); no index added. Chart colours:
+   Overview ≈ 0.5 s with the shared read (alone ≈ 0.9 s, was 1.6 s); no index added. Chart colors:
    dataviz validator per theme card; Light gets gold `#C08405` and its own ramp (`Theme.series`,
    `heatRamp`, `heatRampText`). Year-view calendar cells are small (≈ 4–5 px) at the default
    window width, as the 1fr column is narrow.

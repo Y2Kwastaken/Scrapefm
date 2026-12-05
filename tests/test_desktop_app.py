@@ -118,7 +118,7 @@ def backend(qapp, qt_messages, session_factory, settings, site):
 
 
 def blocking(site):
-    """A fetch that waits for ``gate`` after signalling ``fetching``."""
+    """A fetch that waits for ``gate`` after signaling ``fetching``."""
     gate, fetching = threading.Event(), threading.Event()
 
     def fetch(url):

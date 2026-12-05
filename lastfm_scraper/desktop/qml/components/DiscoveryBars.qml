@@ -3,7 +3,7 @@ import QtQuick.Controls
 import ".."
 import "format.js" as Fmt
 
-// Discovery per bucket: distinct artists played (neutral grey) with the artists new to the whole
+// Discovery per bucket: distinct artists played (neutral gray) with the artists new to the whole
 // stored history overlaid (orange). Rounded tops, three gridlines, a peak label, legend, tooltips.
 Item {
     id: chart

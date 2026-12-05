@@ -147,7 +147,7 @@ Item {
                             objectName: "tileCoverage"
                             label: "Coverage"
                             value: Overview.coverage < 0 ? "–"
-                                   : Math.min(100, Overview.coverage).toLocaleString(Qt.locale(), "f", 1) + " %"
+                                   : Math.min(100, Overview.coverage).toLocaleString(Qt.locale(), "f", 1) + "%"
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             Layout.preferredWidth: 1
@@ -166,7 +166,7 @@ Item {
                     Layout.preferredHeight: 84          // the tiles have no height of their own
 
                     function day(ms) {
-                        return new Date(ms).toLocaleDateString(Qt.locale(), "d MMM yyyy")
+                        return new Date(ms).toLocaleDateString(Qt.locale(), "MMM d, yyyy")
                     }
 
                     StatTile {
@@ -230,7 +230,7 @@ Item {
                         anchors.top: parent.top
                         spacing: Theme.unit + 2
                         Label {
-                            text: "On this day · " + new Date().toLocaleDateString(Qt.locale(), "d MMMM")
+                            text: "On this day · " + new Date().toLocaleDateString(Qt.locale(), "MMMM d")
                             font.bold: true
                             color: Theme.text
                         }

@@ -23,7 +23,7 @@ RowLayout {
     }
     function asOfText() {
         var text = Overview.asOf > 0
-                ? "Data as of " + new Date(Overview.asOf).toLocaleString(Qt.locale(), "d MMM HH:mm")
+                ? "Data as of " + new Date(Overview.asOf).toLocaleString(Qt.locale(), "MMM d, HH:mm")
                 : "Not collected yet"
         if (Overview.total > 0 && Overview.stored < Overview.total)
             text += " · sample: " + number(Overview.stored) + " of " + number(Overview.total) + " scrobbles"

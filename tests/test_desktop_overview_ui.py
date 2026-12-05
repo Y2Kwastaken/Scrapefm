@@ -292,11 +292,11 @@ def test_overview_renders_every_theme_and_bucket_with_fallbacks(qapp, overview_w
     assert find(root, "overviewEmpty").property("visible") is False
     as_of = datetime(2026, 12, 2, 3, 49, tzinfo=timezone.utc).astimezone()
     text = find(root, "overviewAsOf").property("text")
-    assert text.startswith(f"Data as of {as_of.day} ") and text.endswith(" · sample: 25 of 100 scrobbles")
+    assert text.startswith(f"Data as of {as_of:%b} {as_of.day}, ") and text.endswith(" · sample: 25 of 100 scrobbles")
     assert find(find(root, "tileScrobbles"), "tileValue").property("text") == "25"
-    assert find(find(root, "tileCoverage"), "tileValue").property("text") == "25.0 %"
+    assert find(find(root, "tileCoverage"), "tileValue").property("text") == "25.0%"
     assert find(root, "heroName").property("text") == "Lykke Li"
-    assert find(root, "heroPlays").property("text") == "12 plays · 48.0 % of scrobbles"
+    assert find(root, "heroPlays").property("text") == "12 plays · 48.0% of scrobbles"
     assert find(root, "heroTrack").property("text") == "Most played: Little Bit · 10 plays"
     hero_art = find(root, "heroArtwork")
     assert hero_art.property("loaded") is False and find(hero_art, "monogram").property("visible") is True

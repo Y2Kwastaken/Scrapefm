@@ -21,7 +21,7 @@ Dialog {
     height: Math.min(780, parent ? parent.height - 2 * Theme.windowMargin : 780)
 
     function number(n) { return Number(n).toLocaleString(Qt.locale(), "f", 0) }
-    function day(ms) { return new Date(ms).toLocaleDateString(Qt.locale(), "d MMM yyyy") }
+    function day(ms) { return new Date(ms).toLocaleDateString(Qt.locale(), "MMM d, yyyy") }
 
     ScrollView {
         id: scroller
@@ -74,7 +74,7 @@ Dialog {
                         objectName: "artistSummary"
                         text: dialog.ready ? "#" + dialog.a.rank + " of " + dialog.number(dialog.a.artists) + " artists · "
                                              + dialog.number(dialog.a.plays) + " plays · "
-                                             + dialog.a.share.toFixed(1) + " % of everything" : ""
+                                             + dialog.a.share.toFixed(1) + "% of everything" : ""
                         color: Theme.dim
                         Layout.fillWidth: true
                         elide: Text.ElideRight
@@ -117,7 +117,7 @@ Dialog {
                 StatTile {
                     label: "Days with plays"
                     value: dialog.ready ? dialog.number(dialog.a.activeDays) : ""
-                    detail: dialog.ready ? dialog.number(dialog.a.tracks) + " tracks · " + dialog.a.nightPct + " % at night" : ""
+                    detail: dialog.ready ? dialog.number(dialog.a.tracks) + " tracks · " + dialog.a.nightPct + "% at night" : ""
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                 }

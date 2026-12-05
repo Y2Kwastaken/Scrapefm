@@ -44,7 +44,7 @@ Card {
                     spacing: Theme.unit + 4
                     Layout.fillWidth: true
 
-                    Rectangle {                 // a ring in the card colour, then a border
+                    Rectangle {                 // a ring in the card color, then a border
                         implicitWidth: 46
                         implicitHeight: 46
                         radius: width / 2

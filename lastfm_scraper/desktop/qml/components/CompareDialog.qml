@@ -52,7 +52,7 @@ Dialog {
                 model: side.s.year === undefined ? [] : [
                     ["Plays", dialog.number(side.s.plays)], ["Artists", dialog.number(side.s.artists)],
                     ["Tracks", dialog.number(side.s.tracks)], ["Days with plays", dialog.number(side.s.activeDays)],
-                    ["Plays a day", String(side.s.perDay)], ["At night", side.s.nightPct + " %"]]
+                    ["Plays a day", String(side.s.perDay)], ["At night", side.s.nightPct + "%"]]
                 Label {
                     required property var modelData
                     text: modelData[0] + ":  " + modelData[1]

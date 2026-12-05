@@ -216,7 +216,7 @@ class StealthBrowser:
             )
 
     def record_captcha(self, url: str) -> None:
-        """Save a debug dump and the CAPTCHA time so later runs honour the cooldown."""
+        """Save a debug dump and the CAPTCHA time so later runs honor the cooldown."""
         self._dump(url, "captcha")
         cooldown.record_captcha(self.settings, url)
 

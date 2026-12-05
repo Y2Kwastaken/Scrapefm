@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import ".."
 
-// One segment of the toolbar's view switcher: white on the theme's button colour when checked.
+// One segment of the toolbar's view switcher: white on the theme's button color when checked.
 Button {
     id: control
     checkable: true

@@ -73,7 +73,7 @@ Item {
             Label {
                 y: bar.y + (bar.height - height) / 2
                 width: chart.dateWidth - 10
-                text: new Date(modelData.start).toLocaleDateString(Qt.locale(), "d MMM yyyy")
+                text: new Date(modelData.start).toLocaleDateString(Qt.locale(), "MMM d, yyyy")
                 font.pixelSize: 12
                 color: Theme.dim
                 elide: Text.ElideRight
