@@ -1,14 +1,44 @@
-"""Cross-process collector lock: one collecting process at a time (``fcntl.flock``, Linux).
+"""Cross-process collector lock: one collecting process at a time (``fcntl.flock`` on Linux,
+``msvcrt.locking`` on Windows).
 
-The flock is the source of truth; the PID written into the file is only for humans. The
-kernel drops the lock when the holder exits, even after a crash, so a stale file never blocks.
+The OS lock is the source of truth; the PID written into the file is only for humans. The
+OS drops the lock when the holder exits, even after a crash, so a stale file never blocks.
+On Windows ``holder_pid`` returns None, since there is no ``/proc/locks`` to read.
 """
 
 from __future__ import annotations
 
-import fcntl
 import os
+import sys
 from pathlib import Path
+
+if sys.platform == "win32":
+    import msvcrt
+
+    # Windows byte locks are mandatory, so lock one byte well past the PID text: writing
+    # and truncating the PID then never touch the locked range.
+    _LOCK_OFFSET = 1 << 20
+
+    def _lock(fd: int) -> None:
+        os.lseek(fd, _LOCK_OFFSET, os.SEEK_SET)
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        except OSError as e:
+            raise BlockingIOError(str(e)) from e
+        finally:
+            os.lseek(fd, 0, os.SEEK_SET)
+
+    def _unlock(fd: int) -> None:
+        os.lseek(fd, _LOCK_OFFSET, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+else:
+    import fcntl
+
+    def _lock(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def _unlock(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 class CollectorLock:
@@ -28,7 +58,7 @@ class CollectorLock:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _lock(fd)
         except BlockingIOError:
             os.close(fd)
             return False
@@ -52,7 +82,7 @@ class CollectorLock:
         except OSError:
             pass
         try:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            _unlock(fd)
         finally:
             os.close(fd)
 
